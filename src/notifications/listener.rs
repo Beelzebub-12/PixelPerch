@@ -48,6 +48,9 @@ enum Cmd {
     Refresh,
     Dismiss(u32),
     DismissAll,
+    /// The tab was switched off. Windows' change events hold a sender too, so
+    /// the channel doesn't end by itself.
+    Stop,
 }
 
 /// Handle to the listener thread; dropping it stops the thread.
@@ -86,6 +89,12 @@ impl Listener {
     }
 }
 
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.cmd.send(Cmd::Stop);
+    }
+}
+
 fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>) -> windows::core::Result<()> {
     let l = UserNotificationListener::Current()?;
     let status = l.RequestAccessAsync()?.join()?;
@@ -100,7 +109,16 @@ fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>) -> windows::c
         let _ = refresh.send(Cmd::Refresh);
         Ok(())
     });
-    let events = l.NotificationChanged(&handler).is_ok();
+    let events = l.NotificationChanged(&handler).ok();
+    serve(&l, tx, rx, events.is_some());
+    if let Some(token) = events {
+        let _ = l.RemoveNotificationChanged(token);
+    }
+    Ok(())
+}
+
+/// Keeps the UI's list up to date until the handle is dropped.
+fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, events: bool) {
     log::debug(&format!("notifications: change events {}", if events { "on" } else { "off, polling" }));
     let mut active = true;
     let mut last = 0u64;
@@ -114,40 +132,41 @@ fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>) -> windows::c
         }
         Err(e) => log::debug(&format!("notifications read failed: {e}")),
     };
-    send(&l);
-    loop {
-        let wait = if active && !events { Some(Duration::from_millis(POLL_MS)) } else { None };
-        let cmd = match wait {
-            Some(w) => match rx.recv_timeout(w) {
-                Ok(c) => Some(c),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
-            },
-            None => match rx.recv() {
-                Ok(c) => Some(c),
-                Err(_) => return Ok(()),
-            },
-        };
+    send(l);
+    while let Some(cmd) = next(rx, (active && !events).then_some(Duration::from_millis(POLL_MS))) {
         match cmd {
-            Some(Cmd::Active(on)) => {
+            Cmd::Active(on) => {
                 active = on;
                 if !on {
                     continue;
                 }
             }
-            Some(Cmd::Dismiss(id)) => {
+            Cmd::Dismiss(id) => {
                 if let Err(e) = l.RemoveNotification(id) {
                     log::debug(&format!("dismiss failed: {e}"));
                 }
             }
-            Some(Cmd::DismissAll) => {
+            Cmd::DismissAll => {
                 if let Err(e) = l.ClearNotifications() {
                     log::debug(&format!("dismiss all failed: {e}"));
                 }
             }
-            Some(Cmd::Refresh) | None => {}
+            Cmd::Refresh | Cmd::Stop => {}
         }
-        send(&l);
+        send(l);
+    }
+}
+
+/// What to do next: look again when `wait` is over, or nothing more.
+fn next(rx: &Receiver<Cmd>, wait: Option<Duration>) -> Option<Cmd> {
+    let got = match wait {
+        Some(w) => rx.recv_timeout(w),
+        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+    };
+    match got {
+        Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => None,
+        Ok(c) => Some(c),
+        Err(RecvTimeoutError::Timeout) => Some(Cmd::Refresh),
     }
 }
 
@@ -195,6 +214,19 @@ mod tests {
     fn winrt_time_converts_to_unix_ms() {
         assert_eq!(winrt_time_to_unix_ms(EPOCH_DIFF_TICKS), 0);
         assert_eq!(winrt_time_to_unix_ms(EPOCH_DIFF_TICKS + 15_000), 1);
+    }
+
+    #[test]
+    fn reading_ends_with_the_handle_although_windows_still_holds_a_sender() {
+        let (cmd, rx) = channel();
+        let windows = cmd.clone();
+        let l = Listener { cmd };
+        l.dismiss(7);
+        drop(l);
+        let soon = Some(Duration::from_millis(1));
+        assert!(matches!(next(&rx, soon), Some(Cmd::Dismiss(7))));
+        assert!(next(&rx, soon).is_none());
+        drop(windows);
     }
 
     #[test]
