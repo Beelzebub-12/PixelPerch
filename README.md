@@ -17,7 +17,7 @@
 </div>
 
 PixelPerch sits at the top of your screen as a small pill with the time. Point
-at it and it opens: music, search, clipboard history, notifications, quick
+at it and it opens: music, search, clipboard history, notes, reminders, quick
 settings and more. If you like, it also replaces the taskbar with a glass dock.
 
 - **Light.** The download is about 2 MB. It usually takes 15 to 40 MB of memory
@@ -78,11 +78,18 @@ Settings. Every tab can be switched on or off there.
 | | |
 |---|---|
 | **Music**: whatever plays on your PC, with a seek bar, volume and, if you like, synced lyrics.<br>![Music](docs/pictures/music.png) | **Search** (Alt+Space): apps, settings and files. With nothing typed, the last 10 things you opened.<br>![Search](docs/pictures/search.png) |
-| **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, and how far away a day is.<br>![Calendar](docs/pictures/calendar.png) |
+| **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, and reminders. Write "call mum 6pm", and the island tells you then.<br>![Calendar](docs/pictures/calendar.png) |
+| **Notes**: write something down. It is saved by itself.<br>![Notes](docs/pictures/notes.png) | **File shelf**: drop files on the island, go to another folder or app, and drag them out again.<br>![File shelf](docs/pictures/shelf.png) |
 | **Widgets**: weather, your drives and a timer.<br>![Widgets](docs/pictures/widgets.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
 | **Tools**: screenshots, and files into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
-| **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) | **Notifications**: the same ones as in Windows' notification centre.<br>![Notifications](docs/pictures/notifications.png) |
-| **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices and new notifications show in the island for a moment. |
+| **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
+| **Notifications**: the same ones as in Windows' notification centre.<br>![Notifications](docs/pictures/notifications.png) | **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) |
+
+**Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices,
+reminders and new notifications show in the island for a moment.
+
+**Colours**: in **Settings, Appearance** there are several sets. "Wallpaper"
+takes its colour from your desktop picture and changes with it.
 
 *The pictures are drawn by the app itself with made-up content.*
 
@@ -98,9 +105,33 @@ Settings. Every tab can be switched on or off there.
 Search and screenshots can have other keys, or none, in Settings. Alt+Space
 normally opens a window's menu; that comes back when you pick another key.
 
+### Reminders
+
+Type what and when into the box in the Calendar tab, and press Enter. While you
+type, the line above says what was understood.
+
+| You write | You are told |
+|---|---|
+| call mum 6pm | today at 18:00, or on the day you picked in the calendar |
+| dentist tomorrow 9:30 | tomorrow at 9:30 |
+| report friday 10am | next Friday at 10:00 |
+| tea in 5 min | five minutes from now |
+
+Days with a reminder have a dot. If the island is hidden at that time, for
+example behind a game, you hear the sound and see the reminder afterwards. If
+the PC was off, you see it at the next start.
+
+### The file shelf
+
+Hold the files over the pill until it opens, and drop them on "Keep on the
+shelf". They stay where they are; the shelf only remembers them. Dragged out
+again, they behave as if you dragged them from their own folder: Windows moves
+them on the same drive and copies them to another one. Hold Ctrl to copy.
+
 ### Convert files
 
-Open the Tools tab and drop files on it, or choose them. The new file goes next
+Open the Tools tab and choose files, or drag files onto the island and drop them
+on "Convert". The new file goes next
 to the original, which is never changed or overwritten.
 
 | From | Into |
@@ -189,9 +220,17 @@ another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`.
 | Screenshots, until you delete them | `screenshots\` |
 | Wallpapers you picked, and a copy of your own one | `wallpapers\` |
 | The last things opened from Search | `search.json` |
+| Notes | `notes.json` |
+| Reminders, until a week after their time | `reminders.json` |
+| Where the files on the shelf are, not the files themselves | `shelf.json` |
+| How long each app was in front, for the last 7 days | `screentime.json` |
 
 Copies from password managers are encrypted, so only your Windows account can
 read them. You can also leave them out, in Settings.
+
+**Screen time** never leaves your PC. It counts only names of apps and minutes,
+not what you do in them. To stop it, switch the tab off in **Settings, Tabs**; the
+bin in the tab deletes what was counted.
 
 ## Questions
 

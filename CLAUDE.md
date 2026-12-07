@@ -43,14 +43,23 @@ frame. Content is drawn with Direct2D and DirectWrite through `Painter`
 panels push `HitRegion`s; clicks are matched against those.
 
 **Panels.** Each tab implements `Panel` (`src/panels/mod.rs`): `draw`,
-`on_open`, `on_close`, `on_action`, `on_event`, and more with defaults. A tab
-costs nothing while closed: what it needs starts in `on_open` and stops in
-`on_close`.
+`on_open`, `on_close`, `on_action`, `on_event`, and more with defaults
+(`on_press` and `on_press_move` for selecting text, `on_hover` for what the
+wheel is over, `holds_open` while it has the keyboard). A tab costs nothing
+while closed: what it needs starts in `on_open` and stops in `on_close`. Two
+work from the start: reminders are waited for (only while there are any), and
+screen time is counted. Both end when their tab is switched off (`Drop`).
 
 To add a tab: a variant in `PanelId` (names, title, glyph), a line in
-`make_panel` (`app.rs`), its `Action` variant (`ui/hit.rs`), the default order
-in `config/mod.rs`, a switch in `settings/model.rs`, a `picture_` test, and the
-README.
+`make_panel` (`app.rs`), its `Action` variant (`ui/hit.rs`), its place in
+`PANELS` (`config/mod.rs`), a `picture_` test, and the README. People who have a
+`panels` list of their own don't get a new tab from `PANELS`: add it to
+`LATER_PANELS` and raise `PANELS_VERSION`, and it is added to their list once.
+Settings lists every tab by itself.
+
+What a tab keeps goes through `kept.rs`: a JSON file written whole or not at
+all, and put aside as `.bad` when it can't be read. Text is typed into a
+`Field` (one line) or a `TextBox` (several, with selection and undo).
 
 **Config.** `data\config.toml` next to the exe. Every key is optional, unknown
 keys are reported, and edits take effect at once (`config/watch.rs`). The
@@ -62,13 +71,13 @@ comments and order stay.
 | `app.rs`, `layout.rs`, `presence.rs`, `monitors.rs` | the island: sizes, when it hides, goes slim or opens, which screen |
 | `window/` | the overlay window, tray icon, hotkeys, keyboard hooks, watching other windows |
 | `render/`, `ui/` | compositor visuals, devices, pictures; painter, tabs, text field, logos |
-| `music/`, `search/`, `ai/`, `calendar/`, `widgets/`, `wallpaper/`, `tools/`, `taskmgr/`, `clipboard/`, `notifications/`, `controls/` | one per tab |
+| `music/`, `search/`, `ai/`, `calendar/` (with reminders), `notes/`, `widgets/`, `wallpaper/`, `tools/`, `shelf/`, `taskmgr/`, `screentime/`, `clipboard/`, `notifications/`, `controls/` | one per tab |
 | `popups/` | volume, brightness, Caps Lock and so on, and keeping Windows' own popups away |
 | `preview/` | Space on a file in Explorer |
 | `taskbar/` | the dock |
 | `settings/` | the Settings window |
 | `setup/`, `update/` | installing, package identity, removing; updates |
-| `net.rs`, `log.rs`, `support.rs`, `autostart.rs` | web requests, debug output (never to disk), "this PC doesn't have that", starting with Windows |
+| `kept.rs`, `net.rs`, `log.rs`, `support.rs`, `autostart.rs` | small files in `data\`, web requests, debug output (never to disk), "this PC doesn't have that", starting with Windows |
 
 Every file starts with a `//!` comment saying what it is for. Read that first.
 
@@ -87,6 +96,13 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
 - **Tray icons** (`tray/`): our own `Shell_TrayWnd` window gets them first and
   passes everything on to Windows' taskbar. Icons of programs run as
   administrator never reach us; `held.rs` adopts them.
+- **Apps that leave the taskbar and come back** (`tray/host.rs`): an app that
+  goes to the tray calls `ITaskbarList::DeleteTab`, and later `AddTab`. Windows
+  finds the taskbar for that through the `TaskbandHWND` property of the first
+  `Shell_TrayWnd`, which is ours. Without Explorer's own value on it, `AddTab`
+  fails, the window keeps its `ITaskList_Deleted` mark, and the app is missing
+  from the dock until it is restarted. `AddTab` sends no message either, so the
+  dock looks again half a second after a window has changed.
 - **Re-entrancy**: menus and COM calls pump messages while `Host` is borrowed.
   Messages that come then are queued (`Deferred`). Keep to that pattern, or it
   panics, and a panic ends the app (`panic = "abort"`).
@@ -162,7 +178,8 @@ is installed only on a click.
 ## Decisions already made
 
 - **Light above all.** No background polling beyond the cursor check of the
-  closed island, no web view, few dependencies. `scripts\measure.ps1` measures;
+  closed island and, while screen time is on, one look every five seconds at
+  which window is in front; no web view, few dependencies. `scripts\measure.ps1` measures;
   results go into `docs\footprint.md`.
 - **All data next to the exe**, in `data\`, with limits on its size. Private
   clipboard text is sealed with DPAPI.
@@ -171,6 +188,9 @@ is installed only on a click.
 - **No features that drive other apps' windows.** A tab with mute and end
   buttons for calls was built and taken out again: it broke with every update
   of the apps. Snap zones and a colour picker were declined too.
+- **The shelf never copies, moves or deletes files itself.** It keeps paths. What
+  it is given is never taken as a move; dragged out, the target decides.
+- **Screen time** knows apps by name and minutes only: no titles, no addresses.
 - **Updates are never silent** and always signed.
 - **Files are never overwritten** by the converter, and originals only read.
   Office is used in its own hidden process with macros off; an Office the user
@@ -215,6 +235,12 @@ When trying things in the running app on somebody's PC:
   Explorer.
 
 ## Pitfalls that cost time before
+
+- A popup pushed while the island is open, hidden or paused is dropped. One that
+  must be seen says so in `PopupKind::can_wait` and is shown afterwards.
+- A character outside the basic plane (an emoji) comes as two `WM_CHAR`s;
+  `app.rs` joins them.
+- Explorer moves dragged files itself and then reports that nothing was done.
 
 - `WM_CLOSE` to the app's windows is not "quit". `WM_APP_QUIT` is.
 - A running exe can be renamed but not deleted. Updating relies on that;
