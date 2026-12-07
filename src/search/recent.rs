@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::pages::PAGES;
 use super::{Found, Target};
+use crate::kept;
 use crate::log;
 
 pub const MOST: usize = 10;
@@ -72,7 +73,7 @@ pub struct Recent {
 impl Recent {
     /// A missing or unreadable file is an empty list.
     pub fn load(file: PathBuf) -> Recent {
-        let read = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Vec<Entry>>(&b).ok()).unwrap_or_default();
+        let read = kept::read(&file).ok().and_then(|b| serde_json::from_slice::<Vec<Entry>>(&b).ok()).unwrap_or_default();
         Recent { list: read.into_iter().filter_map(Entry::found).take(MOST).collect(), file: Some(file) }
     }
 
@@ -107,9 +108,7 @@ impl Recent {
 
 fn save(list: &[Found], file: &Path) -> io::Result<()> {
     let json = serde_json::to_vec(&list.iter().map(Entry::of).collect::<Vec<_>>()).map_err(io::Error::other)?;
-    let new = file.with_extension("tmp");
-    std::fs::write(&new, json)?;
-    std::fs::rename(&new, file)
+    kept::write(file, json)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Updates from the project's releases on GitHub: looked for every ten
 //! minutes, fetched, and put in place when the user says so. Nothing is run
-//! that isn't signed with the project's own key.
+//! that isn't signed with the project's own key. The copy from the Microsoft
+//! Store does none of this: the Store updates it.
 
 pub mod offer;
 
@@ -14,6 +15,7 @@ use crate::setup::install;
 use crate::events::{AppEvent, EventSender};
 use crate::log;
 use crate::net::{self, Net};
+use crate::store::STORE;
 use crate::window::tray::TrayCommand;
 use offer::{Found, Offer};
 
@@ -53,6 +55,9 @@ fn folder() -> PathBuf {
 
 /// UI thread: starts looking, or only when asked to (`by_itself` off).
 pub fn sync(by_itself: bool, tx: &EventSender) {
+    if STORE {
+        return;
+    }
     TO_APP.set(Some(tx.clone()));
     THREAD.with_borrow_mut(|t| {
         if t.as_ref().is_some_and(|(b, _)| *b == by_itself) {
@@ -73,6 +78,9 @@ pub fn status() -> Status {
 
 /// The user wants to know now.
 pub fn check_now() {
+    if STORE {
+        return crate::controls::system::open("ms-windows-store://downloadsandupdates");
+    }
     let sent = THREAD.with_borrow(|t| t.as_ref().is_some_and(|(_, ask)| ask.send(()).is_ok()));
     if sent && !matches!(status(), Status::Ready(_)) {
         STATUS.set(Status::Looking);
@@ -183,6 +191,9 @@ fn how_it_went(from: &str) -> Finished {
 
 /// At the start: tidies up after an update; None: there was none.
 pub fn finish() -> Option<Finished> {
+    if STORE {
+        return None;
+    }
     if let Some(app) = data_dir().parent() {
         install::tidy(app);
     }

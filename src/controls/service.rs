@@ -256,7 +256,26 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
     }
 }
 
+/// The page with the same switch, for what Windows offers apps no way to
+/// change: the Store takes only apps that keep to the official ways.
+fn page_for(a: &ControlAction) -> Option<&'static str> {
+    Some(match a {
+        ControlAction::NightLight(_) => "ms-settings:nightlight",
+        ControlAction::Nearby(_) => "ms-settings:crossdevice",
+        ControlAction::EnergySaver(_) => "ms-settings:powersleep",
+        ControlAction::Airplane(_) => "ms-settings:network-airplanemode",
+        ControlAction::Access(AccessItem::MonoAudio, _) => "ms-settings:easeofaccess-audio",
+        _ => return None,
+    })
+}
+
 fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
+    if crate::store::STORE
+        && let Some(page) = page_for(a)
+    {
+        system::open(page);
+        return Ok(());
+    }
     let audio = || d.audio.as_ref().ok_or_else(|| "No sound device".to_string());
     let win = |r: windows::core::Result<()>| r.map_err(|e| e.message().to_string());
     match a {
@@ -385,6 +404,16 @@ fn read(d: &mut Devices, error: Option<String>) -> ControlsState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stores_copy_leaves_hidden_switches_to_windows_settings() {
+        for on in [true, false] {
+            assert_eq!(page_for(&ControlAction::NightLight(on)), Some("ms-settings:nightlight"));
+            assert!(page_for(&ControlAction::Access(AccessItem::MonoAudio, on)).is_some());
+            assert_eq!(page_for(&ControlAction::Wifi(on)), None);
+            assert_eq!(page_for(&ControlAction::Access(AccessItem::StickyKeys, on)), None);
+        }
+    }
 
     #[test]
     fn a_fast_drag_applies_only_the_last_value() {

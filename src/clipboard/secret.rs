@@ -20,12 +20,25 @@ fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     }
 }
 
-/// Encrypts `text` for the current Windows user; `None` if Windows refuses.
-pub fn seal(text: &str) -> Option<String> {
-    let input = blob(text.as_bytes());
+/// Encrypts `bytes` for the current Windows user (`on`), or decrypts them
+/// again; `None` if Windows refuses.
+pub fn protect(bytes: &[u8], on: bool) -> Option<Vec<u8>> {
+    let input = blob(bytes);
     let mut out = CRYPT_INTEGER_BLOB::default();
-    unsafe { CryptProtectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.ok()?;
-    let bytes = take(out);
+    unsafe {
+        if on {
+            CryptProtectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        }
+    }
+    .ok()?;
+    Some(take(out))
+}
+
+/// `text`, encrypted for the current Windows user, as text again.
+pub fn seal(text: &str) -> Option<String> {
+    let bytes = protect(text.as_bytes(), true)?;
     Some(format!("{PREFIX}{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
@@ -36,10 +49,7 @@ pub fn unseal(sealed: &str) -> Option<String> {
         return None;
     }
     let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect::<Option<_>>()?;
-    let input = blob(&bytes);
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    unsafe { CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.ok()?;
-    String::from_utf8(take(out)).ok()
+    String::from_utf8(protect(&bytes, false)?).ok()
 }
 
 #[cfg(test)]

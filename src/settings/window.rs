@@ -675,6 +675,7 @@ fn draw_buttons<const N: usize>(p: &mut Painter, mut x: f32, y: f32, all: [(&str
 fn update_words(s: &Status) -> (String, &'static str, Hit) {
     let check = |words: &str| (words.to_string(), "Check for updates", Hit::CheckUpdate);
     match s {
+        Status::Unknown if crate::store::STORE => check(" · Updates come from the Microsoft Store"),
         Status::Unknown => check(""),
         Status::Looking => check(" · Looking…"),
         Status::Latest => check(" · This is the newest"),

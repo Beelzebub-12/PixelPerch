@@ -210,7 +210,8 @@ files is sent.
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | Google | only when you pick "Search the web for …" | the words you typed |
 
-As with any website, these services see your internet address.
+As with any website, these services see your internet address. The whole
+[privacy page](PRIVACY.md) is short, too.
 
 ## Your data
 

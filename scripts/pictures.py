@@ -1,6 +1,7 @@
 """The README's pictures, drawn by the app's own code with made-up content.
 
     python scripts/pictures.py        (needs Pillow)
+    python scripts/pictures.py store  (the Store's, into dist/store-pictures)
 
 Tests called `picture_...` draw the tabs and the dock without a background
 (and one of the setup draws its window); this puts them on glass over a made-up wallpaper, into docs/pictures.
@@ -10,6 +11,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import tempfile
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -18,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "pictures")
 TINT = (0x1C, 0x1C, 0x1E, 0x80)  # the glass theme
 S = 2  # pixels to a DIP
+STORE = ["music", "search", "controls", "calendar", "clipboard", "widgets", "tools", "screentime"]
 
 
 def wallpaper(w, h):
@@ -82,22 +85,38 @@ def drawings(*tests):
         return found
 
 
+def island(img, d):
+    shape = hanging(d.width, d.height, 28 * S, 14 * S)
+    put(img, d, shape, ((img.width - shape.width) // 2, 0))
+
+
+def bottom(img, d):
+    put(img, d, floating(d.width, d.height, 14 * S), ((img.width - d.width) // 2, img.height - d.height - 8 * S))
+
+
+def store():
+    """Whole screens: the Store wants at least 1366 x 768. The dock is off at
+    first, so it is only in the first one."""
+    out = os.path.join(ROOT, "dist", "store-pictures")
+    os.makedirs(out, exist_ok=True)
+    made = drawings("picture_")
+    back = wallpaper(960 * S, 540 * S)
+    for i, name in enumerate(STORE, 1):
+        img = back.copy()
+        island(img, made["tab-" + name])
+        if i == 1:
+            bottom(img, made["dock"])
+        img.save(os.path.join(out, f"{i}-{name}.png"), optimize=True)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     made = drawings("picture_", "each_page_offers")
     save = lambda img, name: img.save(os.path.join(OUT, name + ".png"), optimize=True)
-
-    def island(img, name):
-        d = made[name]
-        shape = hanging(d.width, d.height, 28 * S, 14 * S)
-        put(img, d, shape, ((img.width - shape.width) // 2, 0))
-
-    def dock(img):
-        d = made["dock"]
-        put(img, d, floating(d.width, d.height, 14 * S), ((img.width - d.width) // 2, img.height - d.height - 8 * S))
+    dock = lambda img: bottom(img, made["dock"])
 
     whole = wallpaper(1100 * S, 560 * S)
-    island(whole, "tab-music")
+    island(whole, made["tab-music"])
     dock(whole)
     save(whole.resize((1650, 840), Image.LANCZOS), "desktop")
 
@@ -105,7 +124,7 @@ def main():
     for name in made:
         if name.startswith("tab-"):
             img = back.crop((230 * S, 60 * S, 870 * S, 360 * S))
-            island(img, name)
+            island(img, made[name])
             save(img.resize((960, 450), Image.LANCZOS), name[4:])
 
     d = made["setup-install"]
@@ -124,4 +143,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    store() if sys.argv[1:] == ["store"] else main()

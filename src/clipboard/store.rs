@@ -6,6 +6,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::kept;
+
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
 pub const MAX_IMAGE_BYTES: usize = 25 << 20;
 pub const MAX_IMAGE_DIR_BYTES: u64 = 200 << 20;
@@ -146,15 +148,12 @@ impl ClipStore {
             })
             .collect();
         let json = serde_json::to_vec(&items).map_err(io::Error::other)?;
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)
+        kept::write(path, json)
     }
 
     /// A missing or unreadable file gives an empty history.
     pub fn load(path: &Path, max: usize) -> ClipStore {
-        let items = std::fs::read(path)
+        let items = kept::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<ClipItem>>(&b).ok())
             .unwrap_or_default()
@@ -226,7 +225,7 @@ mod tests {
         let mut s = ClipStore::new(10);
         s.add(secret(1, "hunter2-secret"));
         s.save(&path).unwrap();
-        let raw = std::fs::read_to_string(&path).unwrap();
+        let raw = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
         assert!(!raw.contains("hunter2"), "{raw}");
         let back = ClipStore::load(&path, 10);
         assert_eq!(back.items[0].text.as_deref(), Some("hunter2-secret"));

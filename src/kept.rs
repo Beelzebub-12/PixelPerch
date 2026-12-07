@@ -6,12 +6,40 @@ use std::path::Path;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::clipboard::secret::protect;
 use crate::log;
+use crate::store::STORE;
+
+/// In front of a file that only this Windows account can read.
+const SEALED: &[u8] = b"sealed:";
+
+/// Writes `file` whole or not at all. The Store asks for encryption, so its
+/// copy seals everything for this Windows account.
+pub fn write(file: &Path, bytes: Vec<u8>) -> io::Result<()> {
+    let bytes = if STORE { sealed(&bytes).ok_or_else(|| io::Error::other("not encrypted"))? } else { bytes };
+    let mut new = file.as_os_str().to_owned();
+    new.push(".tmp");
+    std::fs::write(&new, bytes)?;
+    std::fs::rename(&new, file)
+}
+
+/// What `write` wrote, sealed or not.
+pub fn read(file: &Path) -> io::Result<Vec<u8>> {
+    let bytes = std::fs::read(file)?;
+    match bytes.strip_prefix(SEALED) {
+        Some(s) => protect(s, false).ok_or_else(|| io::Error::other("another account's")),
+        None => Ok(bytes),
+    }
+}
+
+fn sealed(bytes: &[u8]) -> Option<Vec<u8>> {
+    Some([SEALED, &protect(bytes, true)?].concat())
+}
 
 /// What is in `file`; the default when there is none. One that can't be
 /// understood is put aside as ".bad", not written over.
 pub fn load<T: DeserializeOwned + Default>(file: &Path) -> T {
-    let bytes = match std::fs::read(file) {
+    let bytes = match read(file) {
         Ok(b) => b,
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
@@ -29,9 +57,7 @@ pub fn load<T: DeserializeOwned + Default>(file: &Path) -> T {
 }
 
 pub fn save<T: Serialize>(file: &Path, v: &T) -> io::Result<()> {
-    let new = file.with_extension("tmp");
-    std::fs::write(&new, serde_json::to_vec(v)?)?;
-    std::fs::rename(&new, file)
+    write(file, serde_json::to_vec(v)?)
 }
 
 #[cfg(test)]
@@ -42,6 +68,15 @@ pub fn test_file(name: &str) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sealed_file_reads_as_it_was() {
+        let file = test_file("sealed");
+        std::fs::write(&file, sealed(br#"["secret"]"#).unwrap()).unwrap();
+        assert!(!String::from_utf8_lossy(&std::fs::read(&file).unwrap()).contains("secret"));
+        assert_eq!(load::<Vec<String>>(&file), ["secret"]);
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn what_is_saved_comes_back_and_a_damaged_file_is_kept() {

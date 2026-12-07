@@ -15,6 +15,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1    # build, then in
 python scripts\pictures.py              # draws docs\pictures again (needs Pillow)
 python scripts\film.py                  # the README's film, link.png and dist\film.mp4 (needs ffmpeg too)
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 1.2.3 -Notes "..." -Publish
+powershell -ExecutionPolicy Bypass -File scripts\store.ps1      # the Microsoft Store's package, into dist
 ```
 
 - Rust 2024, `windows` crate 0.101, MSVC toolchain. `.cargo/config.toml` links
@@ -179,6 +180,32 @@ is installed only on a click.
    `gh release create vX.Y.Z dist\PixelPerch-Setup.exe dist\update.json --latest`.
 5. A release must always have both files, under exactly these names.
 
+## The Microsoft Store's copy
+
+`cargo --features store`, built and packed by `scripts\store.ps1` into
+`dist\PixelPerch-Store-<version>.msix`. It is unsigned: the Store signs it. What
+to fill in there is in `package\store\listing.md`; its pictures come from
+`python scripts\pictures.py store`. `src/store.rs` is the only new module;
+everywhere else, look for `STORE`. What is different, and why:
+
+- **No setup, no updater, no certificate.** Windows installs, updates and
+  removes it, and the package itself gives the identity. `build.rs` leaves the
+  `<msix>` line out of the manifest.
+- **Files** are in the package's local folder, as its own folder is read-only.
+  Text is sealed for the Windows account (`kept.rs`): Store policy 10.5.4 asks
+  for encryption. Copies from password managers are left out at first.
+- **Starting with Windows** is the manifest's `startupTask`, not a Run entry.
+- **Only official ways to change Windows' settings** (policy 10.2.8). Where the
+  normal copy has no official one (night light, nearby sharing, energy saver,
+  airplane mode, mono audio), this one opens the page in Windows' Settings
+  (`page_for`). Think of this when adding a tile.
+- **The watchdog leaves the package** (`spawn_apart`), or Windows would end it
+  together with the app it watches.
+
+It has its own target folder, so it can't end up in a release. Run the tests in
+both variants. When `PRIVACY.md` stops being true, change it: the Store links to
+it.
+
 ## Decisions already made
 
 - **Light above all.** No background polling beyond the cursor check of the
@@ -276,6 +303,10 @@ suggestions: fix what is reported, and build something new only when asked.
 
 ## Not proven yet
 
+- **The Store's copy has never run as an installed package.** To look at: its
+  files, starting with Windows, the question for notifications, restarting from
+  the tray menu, and that Windows' taskbar comes back when the package is
+  removed while the dock is on. How: the top of `scripts\store.ps1`.
 - Two screens with different scales have only been tested as logic.
 - Converting while the user's own Office is open, and icons of administrator
   programs that identify themselves only by GUID.

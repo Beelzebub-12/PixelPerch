@@ -22,6 +22,7 @@ mod panels;
 mod settings;
 mod shelf;
 mod setup;
+mod store;
 mod support;
 mod taskbar;
 mod popups;
