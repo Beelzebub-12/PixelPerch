@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
-    DestroyWindow, MA_NOACTIVATE, PostQuitMessage, RegisterClassExW, SetWindowLongPtrW, WM_CLOSE, WM_DESTROY, WM_MOUSEACTIVATE, WNDCLASSEXW,
+    DestroyWindow, ENDSESSION_CLOSEAPP, MA_NOACTIVATE, PostQuitMessage, RegisterClassExW, SetWindowLongPtrW, WM_CLOSE, WM_DESTROY, WM_ENDSESSION, WM_MOUSEACTIVATE, WNDCLASSEXW,
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_EX_LAYERED, WS_EX_TRANSPARENT,
     GWL_EXSTYLE, LWA_ALPHA, SetLayeredWindowAttributes,
 };
@@ -82,6 +82,12 @@ pub fn attach(hwnd: HWND, app: Box<App>) {
     }
 }
 
+/// Windows is about to replace or remove the app and will end it next. This
+/// is the moment to give Windows' taskbar back. Signing out is left alone.
+fn is_being_closed(msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    msg == WM_ENDSESSION && wparam.0 != 0 && lparam.0 as u32 & ENDSESSION_CLOSEAPP != 0
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         let app = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
@@ -98,7 +104,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(MA_NOACTIVATE as isize);
         }
 
-        if msg == WM_APP_QUIT {
+        if msg == WM_APP_QUIT || is_being_closed(msg, wparam, lparam) {
             if BUSY.get() {
                 PENDING_QUIT.set(true);
             } else {
@@ -147,5 +153,20 @@ pub fn set_click_through(hwnd: HWND, on: bool) {
         if new != ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_uninstall_closes_the_app_but_signing_out_does_not() {
+        let closed = |msg, w, l| is_being_closed(msg, WPARAM(w), LPARAM(l));
+        assert!(closed(WM_ENDSESSION, 1, 1));
+        // Signing out, and an uninstall that was called off.
+        assert!(!closed(WM_ENDSESSION, 1, 0x8000_0000));
+        assert!(!closed(WM_ENDSESSION, 0, 1));
+        assert!(!closed(WM_CLOSE, 1, 1));
     }
 }

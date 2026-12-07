@@ -12,7 +12,7 @@ PC.
 | What | What for | Kept |
 |---|---|---|
 | What you copy | the clipboard history | at most 200 items unless you choose another number, until you delete them |
-| Your notifications, if you allow it | to show them in the island | not saved |
+| Your notifications, if Windows gives it access | to show them in the island | not saved |
 | Which app is in front and which run behind it | screen time: names of apps and minutes | at most 14 days |
 | What plays on your PC | the music tab | not saved |
 | Notes and reminders you write | to show them and remind you | until you delete them; reminders until a week after their time |

@@ -195,12 +195,18 @@ everywhere else, look for `STORE`. What is different, and why:
   Text is sealed for the Windows account (`kept.rs`): Store policy 10.5.4 asks
   for encryption. Copies from password managers are left out at first.
 - **Starting with Windows** is the manifest's `startupTask`, not a Run entry.
-- **Only official ways to change Windows' settings** (policy 10.2.8). Where the
-  normal copy has no official one (night light, nearby sharing, energy saver,
-  airplane mode, mono audio), this one opens the page in Windows' Settings
-  (`page_for`). Think of this when adding a tile.
-- **The watchdog leaves the package** (`spawn_apart`), or Windows would end it
-  together with the app it watches.
+- **Registry values are written by Windows' reg.exe** (`controls/registry.rs`).
+  What a packaged app writes itself goes to a private registry that Windows
+  never reads. A process from outside the package doesn't have that, but our own
+  exe always belongs to the package, however it is started.
+- **Quick Controls switch directly, as in the normal copy.** The owner decided
+  so, knowing that policy 10.2.8 asks for official ways and that night light,
+  nearby sharing, energy saver, airplane mode and mono audio have none. If
+  Microsoft objects, let that tile open its page in Windows' Settings.
+- **It is told before it is removed or updated**: `WM_ENDSESSION` with
+  `ENDSESSION_CLOSEAPP`. Then it quits and gives Windows' taskbar back
+  (`is_being_closed`). The watchdog can't: Windows ends it too. After an update
+  Windows opens the app again (`come_back_after_updates`).
 
 It has its own target folder, so it can't end up in a release. Run the tests in
 both variants. When `PRIVACY.md` stops being true, change it: the Store links to
@@ -303,10 +309,9 @@ suggestions: fix what is reported, and build something new only when asked.
 
 ## Not proven yet
 
-- **The Store's copy has never run as an installed package.** To look at: its
-  files, starting with Windows, the question for notifications, restarting from
-  the tray menu, and that Windows' taskbar comes back when the package is
-  removed while the dock is on. How: the top of `scripts\store.ps1`.
+- The Quick Controls tiles in an installed Store copy, and its update through
+  the Store. Proven there: starting, files, sign-in, notifications, restarting,
+  the dock, and Windows' taskbar after an uninstall with the dock on.
 - Two screens with different scales have only been tested as logic.
 - Converting while the user's own Office is open, and icons of administrator
   programs that identify themselves only by GUID.

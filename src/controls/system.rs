@@ -11,7 +11,7 @@ use windows::Win32::System::Power::{
     DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, GetSystemPowerStatus, POWERBROADCAST_SETTING, PowerSettingRegisterNotification, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
 };
@@ -201,11 +201,7 @@ pub fn nearby() -> Option<bool> {
 }
 
 pub fn set_nearby(on: bool) -> Result<(), String> {
-    let v: u32 = if on { NEAR_SHARE_MY_DEVICES } else { 0 };
-    let r = unsafe {
-        RegSetKeyValueW(HKEY_CURRENT_USER, CDP_KEY, NEAR_SHARE, REG_DWORD.0, Some((&v as *const u32).cast()), size_of::<u32>() as u32)
-    };
-    r.ok().map_err(|e| e.message().to_string())
+    super::registry::write_number(CDP_KEY, NEAR_SHARE, if on { NEAR_SHARE_MY_DEVICES } else { 0 })
 }
 
 #[cfg(test)]

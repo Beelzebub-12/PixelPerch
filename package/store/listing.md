@@ -61,13 +61,12 @@ PREVIEW FILES
 Select a file in File Explorer and press Space to look at it.
 
 PRIVATE
-No account, no ads, no tracking. Your clipboard, notes and screen time stay on your PC, and their text is encrypted for your Windows account. PixelPerch reads notifications only if you allow it. The code is open for everyone to read.
+No account, no ads, no tracking. Your clipboard, notes and screen time stay on your PC, and their text is encrypted for your Windows account. Notifications are only shown, never saved; switch the tab off and they aren't read. The code is open for everyone to read.
 
 GOOD TO KNOW
 • For Windows 11
 • Converting documents needs Microsoft Office or LibreOffice on the PC; pictures, sound and video need nothing
 • Weather, wallpapers and lyrics need the internet
-• For a few switches, such as night light and airplane mode, PixelPerch opens the page in Windows Settings
 • PixelPerch isn't made by or connected with Microsoft
 ```
 
@@ -139,9 +138,11 @@ No account or sign-in is needed.
 
 Starting: after launch there is a small pill at the top centre of the screen, and an icon in the notification area. Point at the pill to open the island. Right-click the icon for Settings and Quit.
 
-Notifications: Windows asks for access. If it is refused, everything else still works.
+Notifications: the Notifications tab shows the ones Windows holds. Windows may ask for access. If it is refused, everything else still works. Switching the tab off in Settings, Tabs, ends the reading.
 
-Dock: OFF by default. To test it, open Settings, Taskbar, and switch it on. The Windows taskbar is hidden while the dock is on. To get it back, switch the dock off there, or right-click the icon in the notification area, or quit the app. A small helper process of the app also brings the taskbar back if the app ends unexpectedly. No Windows files are changed.
+Dock: OFF by default. To test it, open Settings, Taskbar, and switch it on. The Windows taskbar is hidden while the dock is on. To get it back, switch the dock off there, or right-click the icon in the notification area, or quit or uninstall the app. A small helper process of the app also brings the taskbar back if the app ends unexpectedly. No Windows files are changed.
+
+Quick Controls: each tile changes the Windows switch of the same name, only when the user clicks it, and the same way back with the next click.
 
 Starting with Windows: uses the startupTask in the manifest. It can be switched off in the app's Settings, General, and in Windows Settings, Apps, Startup.
 
@@ -159,4 +160,6 @@ PixelPerch is a Win32 desktop app written in Rust and packaged as MSIX, so it ne
 ## Afterwards
 
 Click **Submit for certification**. Microsoft answers by mail, as a rule within a
-few days. If they object to the dock, the island can go in without it.
+few days. If they object to the dock, the island can go in without
+it. If they object to a tile in Quick Controls, that one can open Windows'
+Settings instead.

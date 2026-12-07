@@ -95,6 +95,7 @@ fn run() -> Result<()> {
 
         // A run that ended without restoring Windows' taskbar left a marker.
         taskbar::explorer::recover_at_startup();
+        store::come_back_after_updates();
         let _queue = ui_thread()?;
 
         let hwnd = window::overlay::create()?;

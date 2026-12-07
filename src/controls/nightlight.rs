@@ -78,7 +78,6 @@ pub fn read() -> Option<bool> {
 /// Turns night light on or off. Refuses when the stored value isn't one
 /// this code understands, so an unknown format is never overwritten.
 pub fn set(on: bool) -> Result<(), String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_BINARY, RegSetKeyValueW};
     if read().is_none() {
         return Err("Night light can't be changed on this Windows build".into());
     }
@@ -86,10 +85,7 @@ pub fn set(on: bool) -> Result<(), String> {
     // FILETIME: 100 ns ticks since 1601.
     let filetime = unix.as_nanos() as u64 / 100 + 116_444_736_000_000_000;
     let data = blob(on, unix.as_secs(), filetime);
-    let r = unsafe {
-        RegSetKeyValueW(HKEY_CURRENT_USER, KEY, windows::core::w!("Data"), REG_BINARY.0, Some(data.as_ptr().cast()), data.len() as u32)
-    };
-    r.ok().map_err(|e| e.message().to_string())?;
+    super::registry::write_bytes(KEY, windows::core::w!("Data"), &data)?;
     // Windows' own CloudStore sends this "store changed" ping when it saves;
     // without it Windows notices a direct write only later.
     super::system::publish_wnf(CLOUDSTORE_CHANGED, &[])

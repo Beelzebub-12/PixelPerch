@@ -1,13 +1,14 @@
 //! The Accessibility page: the same switches as Windows' quick settings
 //! accessibility list.
 
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Accessibility::{SKF_STICKYKEYSON, STICKYKEYS};
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
 };
 use windows::core::{PCWSTR, w};
 
+use super::registry;
 use super::system::{self, VK_LWIN};
 use crate::taskmgr::sys::ProcReader;
 
@@ -58,11 +59,6 @@ fn read_dword(key: PCWSTR, value: PCWSTR) -> Option<u32> {
     r.is_ok().then_some(v)
 }
 
-fn write_dword(key: PCWSTR, value: PCWSTR, v: u32) -> Result<(), String> {
-    let r = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, value, REG_DWORD.0, Some((&v as *const u32).cast()), size_of::<u32>() as u32) };
-    r.ok().map_err(|e| e.message().to_string())
-}
-
 fn sticky() -> Option<STICKYKEYS> {
     let mut sk = STICKYKEYS { cbSize: size_of::<STICKYKEYS>() as u32, ..Default::default() };
     unsafe { SystemParametersInfoW(SPI_GETSTICKYKEYS, sk.cbSize, Some((&mut sk as *mut STICKYKEYS).cast()), Default::default()) }.ok()?;
@@ -102,7 +98,7 @@ pub fn set(item: AccessItem, on: bool, procs: &mut ProcReader) -> Result<(), Str
             }
             system::send_keys(KEYS_COLOR_FILTERS);
         }
-        AccessItem::MonoAudio => write_dword(MONO_KEY, MONO_VALUE, u32::from(on))?,
+        AccessItem::MonoAudio => registry::write_number(MONO_KEY, MONO_VALUE, u32::from(on))?,
         AccessItem::StickyKeys => {
             let mut sk = sticky().ok_or_else(|| "Sticky keys aren't available".to_string())?;
             sk.dwFlags = windows::Win32::UI::Accessibility::STICKYKEYS_FLAGS(sticky_flags(sk.dwFlags.0, on));
