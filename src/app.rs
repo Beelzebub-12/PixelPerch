@@ -41,7 +41,7 @@ use crate::render::island::IslandVisual;
 use crate::search::panel::SearchAction;
 use crate::taskbar::{self, clock};
 use crate::tools::{self, News, capture, picker::{self, Picked, Picker}};
-use crate::ui::hit::{Action, HitRegion, drag_action, hit_test};
+use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{draw_tabs, draw_update};
 use crate::update::{self, Finished, Status};
@@ -127,8 +127,9 @@ pub struct App {
     /// The seek bar being dragged (DIP rect), while the button is down.
     /// A slider or seek bar being dragged: its rect and its action.
     dragging: Option<(RectF, Action)>,
-    /// A clipboard card pressed (DIP point): moving 6 DIP starts a drag-out.
-    press: Option<(f32, f32, u64)>,
+    /// Something that can be dragged out is pressed (DIP point): moving
+    /// 6 DIP does this.
+    press: Option<(f32, f32, Action)>,
     /// The active panel follows the pointer until the button is up.
     pressed_in: bool,
     /// The first half of a character that comes in two.
@@ -201,7 +202,8 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Ai => Box::new(crate::ai::panel::AiPanel::default()),
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
-        PanelId::Shelf | PanelId::ScreenTime => Box::new(crate::panels::stub::StubPanel(id)),
+        PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
+        PanelId::ScreenTime => Box::new(crate::panels::stub::StubPanel(id)),
         PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
         PanelId::Wallpapers => Box::new(crate::wallpaper::panel::WallPanel::new()),
         PanelId::Search => Box::new(crate::search::panel::SearchPanel::new()),
@@ -305,7 +307,8 @@ impl App {
         app.apply_visibility();
         app.update_sources();
         popup::osd::watch();
-        tools::drop::accept(hwnd, app.tx.clone());
+        app.tell_tabs();
+        crate::shelf::drop::accept(hwnd, app.tx.clone());
         if let Err(e) = crate::clipboard::watch::listen(hwnd) {
             log::debug(&format!("clipboard listener failed: {e}"));
         }
@@ -476,6 +479,21 @@ impl App {
             }
             News::Shots(_) | News::Progress { .. } | News::Converted { .. } => {}
         }
+    }
+
+    /// Files dragged over the island: the shelf shows where to drop them.
+    fn on_shelf(&mut self, n: &crate::shelf::News) {
+        use crate::shelf::News;
+        let (News::Over { x, y, .. } | News::Dropped { x, y, .. }) = n else { return };
+        if !self.show_tab(PanelId::Shelf) {
+            return;
+        }
+        if matches!(n, News::Dropped { .. }) {
+            self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);
+        }
+        let s = self.monitor.scale;
+        let (x, y) = ((x - self.window_rect.left) as f32 / s, (y - self.window_rect.top) as f32 / s);
+        self.with_active(|p, _| p.on_hover(x, y));
     }
 
     /// Opens the island on a tab; false when it can't open now.
@@ -958,6 +976,10 @@ impl App {
                 self.on_tool(&n);
                 self.route_to_panels(&AppEvent::Tool(n));
             }
+            AppEvent::Shelf(n) => {
+                self.on_shelf(&n);
+                self.route_to_panels(&AppEvent::Shelf(n));
+            }
             AppEvent::Screenshot { whole } => {
                 self.collapse();
                 self.shot_whole = whole;
@@ -1071,6 +1093,7 @@ impl App {
             self.active = active_id.and_then(|id| self.panels.iter().position(|p| p.id() == id)).unwrap_or(0);
         }
         self.update_foreground_watch();
+        self.tell_tabs();
         self.presence = self.compute_presence();
         if self.size != SizeClass::Expanded {
             self.size = self.rest_size();
@@ -1127,6 +1150,12 @@ impl App {
             log::debug(&format!("place failed: {e}"));
         }
         self.redraw();
+    }
+
+    /// Dragged files go to the tabs there are.
+    fn tell_tabs(&self) {
+        let has = |id| self.panels.iter().any(|p| p.id() == id);
+        crate::shelf::drop::set_tabs(has(PanelId::Shelf), has(PanelId::Tools));
     }
 
     /// Foreground hooks run only when something depends on them.
@@ -1373,11 +1402,7 @@ impl App {
                     self.dragging = Some((h.rect, h.action.clone()));
                     self.drag_to(x, false);
                 }
-                if let Some(h) = hit_test(&self.hits, x, y) {
-                    if let Action::Clip(crate::clipboard::panel::ClipAction::Copy(id)) = h.action {
-                        self.press = Some((x, y, id));
-                    }
-                }
+                self.press = hit_test(&self.hits, x, y).and_then(|h| drag_out(&h.action)).map(|a| (x, y, a));
                 if self.dragging.is_none() && self.size == SizeClass::Expanded && self.with_active(|p, ctx| p.on_press(x, y, ctx)) {
                     unsafe {
                         SetCapture(self.hwnd());
@@ -1488,12 +1513,8 @@ impl App {
             }
             WM_MOUSEMOVE if self.press.is_some() => {
                 let (x, y) = self.dip_from_lparam(lparam);
-                if let Some((px, py, id)) = self.press {
-                    if (x - px).hypot(y - py) >= DRAG_START_DIP {
-                        self.press = None;
-                        let a = Action::Clip(crate::clipboard::panel::ClipAction::DragStart(id));
-                        self.panel_action(&a);
-                    }
+                if let Some((_, _, a)) = self.press.take_if(|(px, py, _)| (x - *px).hypot(y - *py) >= DRAG_START_DIP) {
+                    self.panel_action(&a);
                 }
                 Some(LRESULT(0))
             }

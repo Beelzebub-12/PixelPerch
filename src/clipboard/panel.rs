@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::dragout::{self, DragPayload};
@@ -297,9 +298,9 @@ impl ClipPanel {
         let image_path: Vec<String> =
             item.image_file.iter().map(|f| dir().join("images").join(f).to_string_lossy().into_owned()).collect();
         let res = match item.kind {
-            ClipKind::Text | ClipKind::Link => dragout::drag(DragPayload::Text(item.text.as_deref().unwrap_or(""))),
-            ClipKind::Files => dragout::drag(DragPayload::Files(&item.files)),
-            ClipKind::Image => dragout::drag(DragPayload::Files(&image_path)),
+            ClipKind::Text | ClipKind::Link => dragout::drag(DragPayload::Text(item.text.as_deref().unwrap_or("")), DROPEFFECT_COPY),
+            ClipKind::Files => dragout::drag(DragPayload::Files(&item.files), DROPEFFECT_COPY),
+            ClipKind::Image => dragout::drag(DragPayload::Files(&image_path), DROPEFFECT_COPY),
         };
         if let Err(e) = res {
             log::debug(&format!("drag out failed: {e}"));

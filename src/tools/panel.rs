@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use super::capture::{self, SHOWN};
 use super::convert::{self, Kind, Outcome, To};
 use super::documents::{self, Engine};
-use super::{News, drop, libre};
+use super::{News, choose, libre};
 use crate::config::Rgba;
 use crate::controls::system;
 use crate::events::AppEvent;
@@ -280,7 +280,7 @@ impl ToolsPanel {
 }
 
 /// A picture in the middle of `r`, whole.
-fn fitted(px: (u32, u32), r: RectF) -> RectF {
+pub fn fitted(px: (u32, u32), r: RectF) -> RectF {
     let (w, h) = (px.0.max(1) as f32, px.1.max(1) as f32);
     let k = (r.w / w).min(r.h / h);
     RectF { x: r.x + (r.w - w * k) / 2.0, y: r.y + (r.h - h * k) / 2.0, w: w * k, h: h * k }
@@ -360,7 +360,7 @@ impl Panel for ToolsPanel {
                 }
                 system::open(&dir.to_string_lossy());
             }
-            ToolAction::Choose => drop::choose(ctx.tx.clone()),
+            ToolAction::Choose => choose::choose(ctx.tx.clone()),
             ToolAction::Convert(to) => self.start(*to, ctx),
             ToolAction::Cancel => {
                 if let Work::Running { stop, .. } = &self.work {

@@ -22,6 +22,7 @@ pub enum Action {
     Wall(crate::wallpaper::panel::WallAction),
     Search(crate::search::panel::SearchAction),
     Tool(crate::tools::panel::ToolAction),
+    Shelf(crate::shelf::panel::ShelfAction),
     /// Opens an assistant from the AI tab.
     Ai(usize),
     /// One of the places the empty Music tab offers.
@@ -52,6 +53,19 @@ pub fn drag_action(base: &Action, f: f32, done: bool) -> Action {
         Action::Ctl(CtlAction::Slider(s)) => Action::Ctl(CtlAction::Slide(*s, f, done)),
         _ if done => Action::Music(crate::music::MusicAction::Seek(f)),
         _ => Action::SeekPreview(f),
+    }
+}
+
+/// What holding and moving a region does instead of its click: dragging
+/// something out of the island.
+pub fn drag_out(a: &Action) -> Option<Action> {
+    use crate::clipboard::panel::ClipAction;
+    use crate::shelf::panel::ShelfAction;
+    match a {
+        Action::Clip(ClipAction::Copy(id)) => Some(Action::Clip(ClipAction::DragStart(*id))),
+        Action::Shelf(ShelfAction::Show(path)) => Some(Action::Shelf(ShelfAction::Drag(path.clone()))),
+        Action::Shelf(ShelfAction::All) => Some(Action::Shelf(ShelfAction::DragAll)),
+        _ => None,
     }
 }
 

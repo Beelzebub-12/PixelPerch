@@ -20,6 +20,7 @@ mod music;
 mod net;
 mod panels;
 mod settings;
+mod shelf;
 mod setup;
 mod support;
 mod taskbar;

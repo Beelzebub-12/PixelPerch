@@ -1,11 +1,12 @@
-//! Dragging a clipboard item out into another app (Explorer, Paint, chat).
+//! Dragging a clipboard item or a file of the shelf out into another app
+//! (Explorer, Paint, chat).
 //! A shell data object carries the formats; we only supply the drop source.
 
 use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HGLOBAL};
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DoDragDrop, IDropSource, IDropSource_Impl,
+    CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop, IDropSource, IDropSource_Impl,
 };
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::SHCreateDataObject;
@@ -13,6 +14,9 @@ use windows::Win32::Foundation::S_OK;
 use windows::core::{BOOL, HRESULT, Result, implement};
 
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// As from a folder: where it is dropped copies, moves or links it.
+pub const ANY: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -78,8 +82,10 @@ fn put(obj: &IDataObject, format: u16, data: &[u8]) -> Result<()> {
     unsafe { obj.SetData(&fmt, &medium, true) }
 }
 
-/// Runs the drag (a modal loop until the drop or Esc). Returns once done.
-pub fn drag(p: DragPayload) -> Result<()> {
+/// Runs the drag (a modal loop until the drop or Esc). Returns once done,
+/// with what was done of the `allowed`: nothing also when Windows moves
+/// files by itself.
+pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<DROPEFFECT> {
     unsafe {
         let obj: IDataObject = SHCreateDataObject(None, None, None)?;
         match p {
@@ -92,8 +98,9 @@ pub fn drag(p: DragPayload) -> Result<()> {
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT(0);
         RUNNING.store(true, Ordering::Relaxed);
-        let done = DoDragDrop(&obj, &source, DROPEFFECT_COPY, &mut effect).ok();
+        let done = DoDragDrop(&obj, &source, allowed, &mut effect);
         RUNNING.store(false, Ordering::Relaxed);
-        done
+        done.ok()?;
+        Ok(if done == DRAGDROP_S_DROP { effect } else { DROPEFFECT(0) })
     }
 }

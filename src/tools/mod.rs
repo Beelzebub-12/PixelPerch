@@ -1,9 +1,9 @@
 //! The Tools tab: screenshots, and files into other formats.
 
 pub mod capture;
+pub mod choose;
 pub mod convert;
 pub mod documents;
-pub mod drop;
 pub mod libre;
 pub mod media;
 pub mod office;
