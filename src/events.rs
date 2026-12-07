@@ -57,6 +57,8 @@ pub enum AppEvent {
     /// The wait for this run of the timer is over.
     TimerEnded(u64),
     Wallpaper(crate::wallpaper::News),
+    /// The colours taken from the desktop's picture are others now.
+    WallpaperColours,
     /// Time to see whether there is a new picture of the day.
     DailyWallpaper,
     /// A task manager sample (only while the task manager panel is open).

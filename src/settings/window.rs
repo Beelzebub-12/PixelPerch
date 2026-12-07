@@ -118,6 +118,14 @@ pub fn refresh() {
     }
 }
 
+/// The settings themselves mean something else now.
+pub fn reread() {
+    if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
+        w.cfg = read_config();
+        w.redraw();
+    }
+}
+
 fn create(dev: &RenderDevice) -> Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -357,11 +365,15 @@ impl Win {
         }
     }
 
+    fn row_height(&self, r: &Row) -> f32 {
+        row_height(r, self.size.0 - SIDEBAR_W - 2.0 * PAD, self.cfg.themes.len())
+    }
+
     /// Keeps the page's scroll within its content.
     fn clamp_scroll(&mut self) {
         let page = &self.pages[self.page];
         let preview = if page.title == "Appearance" { 130.0 } else { 0.0 };
-        let total: f32 = page.rows.iter().map(|r| row_height(r) + ROW_GAP).sum::<f32>() + preview;
+        let total: f32 = page.rows.iter().map(|r| self.row_height(r) + ROW_GAP).sum::<f32>() + preview;
         let view_h = self.size.1 - TOP;
         self.scroll = self.scroll.clamp(0.0, (total - view_h + 20.0).max(0.0));
     }
@@ -381,7 +393,7 @@ impl Win {
             y += 130.0;
         }
         for (i, row) in page.rows.iter().enumerate() {
-            let r = RectF { x, y, w, h: row_height(row) };
+            let r = RectF { x, y, w, h: self.row_height(row) };
             if r.y + r.h > view.y && r.y < view.y + view.h {
                 self.draw_row(p, r, i, row, hits);
             }
@@ -468,12 +480,11 @@ impl Win {
     }
 
     fn draw_themes(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
-        let mut x = r.x + 18.0;
-        for (name, t) in &self.cfg.themes {
-            let card = RectF { x, y: r.y + 60.0, w: 104.0, h: 62.0 };
-            if x + card.w > r.x + r.w - 10.0 {
-                break;
-            }
+        let in_row = themes_in_row(r.w);
+        for (i, name) in self.cfg.theme_names().into_iter().enumerate() {
+            let Some(t) = self.cfg.themes.get(name) else { continue };
+            let x = r.x + 18.0 + (i % in_row) as f32 * (CARD_W + CARD_GAP);
+            let card = RectF { x, y: r.y + 60.0 + (i / in_row) as f32 * CARD_STEP, w: CARD_W, h: 62.0 };
             if *name == self.cfg.theme {
                 p.round_rect(RectF { x: card.x - 2.5, y: card.y - 2.5, w: card.w + 5.0, h: card.h + 5.0 }, 13.0, p.theme.accent);
             }
@@ -483,8 +494,7 @@ impl Win {
             p.circle(card.x + card.w - 18.0, card.y + 19.0, 5.0, t.accent);
             let st = TextStyle { size: 12.0, weight: 600, color: t.text, ..TextStyle::default() };
             p.text(&capitalise(name), RectF { x: card.x + 14.0, y: card.y + 34.0, w: card.w - 20.0, h: 18.0 }, &st);
-            hits.push((card, Hit::Theme(name.clone())));
-            x += card.w + 14.0;
+            hits.push((card, Hit::Theme(name.to_string())));
         }
     }
 
@@ -592,9 +602,19 @@ impl Win {
 /// The top part of a row (where label and control sit) for rows without a description.
 const TOP_ROW_H: f32 = 52.0;
 
-fn row_height(r: &Row) -> f32 {
+/// Theme cards.
+const CARD_W: f32 = 104.0;
+const CARD_GAP: f32 = 14.0;
+const CARD_STEP: f32 = 76.0;
+
+/// How many fit side by side in a row this wide.
+fn themes_in_row(w: f32) -> usize {
+    ((w - 36.0 + CARD_GAP) / (CARD_W + CARD_GAP)).max(1.0) as usize
+}
+
+fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
     match r.control {
-        Control::Themes => 138.0,
+        Control::Themes => 62.0 + themes.div_ceil(themes_in_row(w)) as f32 * CARD_STEP,
         Control::Muted => 98.0,
         Control::DataFolder => 150.0,
         Control::Updates => 112.0,

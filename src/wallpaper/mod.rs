@@ -3,6 +3,7 @@
 //! wallpaper is copied first and stays one click away. Everything is kept in
 //! `data\wallpapers`.
 
+pub mod colours;
 pub mod desk;
 pub mod panel;
 pub mod sources;

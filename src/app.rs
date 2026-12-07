@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TM
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE, WM_LBUTTONDOWN,
+    SPI_SETDESKWALLPAPER, SW_SHOWNORMAL, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE, WM_LBUTTONDOWN,
     WM_LBUTTONUP,
     WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_HOTKEY, WM_KEYDOWN, WM_MOUSEMOVE, WM_SYSCHAR, WM_SYSKEYUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
@@ -300,6 +300,7 @@ impl App {
             log::debug(&format!("clipboard listener failed: {e}"));
         }
         app.apply_autostart();
+        app.look_at_wallpaper(false);
         match update::finish() {
             Some(Finished::New) => app.note(GLYPH_UPDATE, "Updated", concat!("This is PixelPerch ", env!("CARGO_PKG_VERSION"))),
             Some(Finished::Not) => app.push_popup(PopupKind::Error("The update couldn't be put in place. Nothing has changed.".into())),
@@ -808,6 +809,7 @@ impl App {
         }
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
+        self.look_at_wallpaper(false);
         let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
     }
 
@@ -946,6 +948,7 @@ impl App {
                     p.on_news(n, &self.dev, self.cfg.current.active_theme());
                 }
             }
+            AppEvent::WallpaperColours => self.on_wallpaper_colours(),
             AppEvent::Update(s) => self.on_update(s),
             AppEvent::Identity(ref how) => {
                 self.on_identity(how);
@@ -1006,6 +1009,22 @@ impl App {
         }
         self.apply_config();
         self.apply_autostart();
+        self.look_at_wallpaper(false);
+    }
+
+    /// The desktop's picture has other colours: the config means them now.
+    fn on_wallpaper_colours(&mut self) {
+        if self.cfg.reload(&self.config_text).is_ok() && self.cfg.current.theme == config::WALLPAPER_THEME {
+            self.apply_config();
+        }
+        crate::settings::window::reread();
+    }
+
+    /// Looks whether the island's colours still are the desktop's.
+    fn look_at_wallpaper(&self, changed: bool) {
+        if self.cfg.current.theme == config::WALLPAPER_THEME {
+            crate::wallpaper::colours::look(changed, self.tx.clone());
+        }
     }
 
     fn apply_autostart(&self) {
@@ -1175,9 +1194,15 @@ impl App {
         }
     }
 
+    fn open_settings(&self) {
+        crate::settings::window::open(&self.dev);
+        // For the card of the theme made from it.
+        crate::wallpaper::colours::look(false, self.tx.clone());
+    }
+
     fn run_tray(&mut self, cmd: TrayCommand) {
         match cmd {
-            TrayCommand::OpenSettings => crate::settings::window::open(&self.dev),
+            TrayCommand::OpenSettings => self.open_settings(),
             TrayCommand::TogglePause => self.set_paused(!self.paused),
             TrayCommand::Restart => unsafe {
                 // Release the single-instance mutex so the new copy can start.
@@ -1286,12 +1311,15 @@ impl App {
                 if let Err(e) = self.visual.set_theme(self.cfg.current.active_theme()) {
                     log::debug(&format!("theme failed: {e}"));
                 }
+                if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize {
+                    self.look_at_wallpaper(true);
+                }
                 None
             }
             WM_APP_SHOW => {
                 self.set_paused(false);
                 if wparam.0 == 1 {
-                    crate::settings::window::open(&self.dev);
+                    self.open_settings();
                 }
                 Some(LRESULT(0))
             }
