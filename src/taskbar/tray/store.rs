@@ -57,7 +57,8 @@ impl<I: Clone> TrayStore<I> {
             }
             (NIM_ADD, Some(i)) if self.adopted.contains(&id) => {
                 self.adopted.retain(|a| *a != id);
-                self.icons[i] = updated(self.icons[i].clone(), m, icon);
+                // Its version was a guess; the app says it next, if it has one.
+                self.icons[i] = TrayIcon { version: 0, ..updated(self.icons[i].clone(), m, icon) };
                 (true, true)
             }
             (NIM_MODIFY, Some(i)) => {
@@ -178,7 +179,7 @@ mod tests {
 
     #[test]
     fn an_adopted_icon_follows_its_app_from_then_on() {
-        let held = TrayIcon { id: TrayId::Window(1, 1), hwnd: 1, uid: 1, callback: 0xB00, icon: Some(1), tip: "old".into(), hidden: false, version: 0, exe: "x.exe".into() };
+        let held = TrayIcon { id: TrayId::Window(1, 1), hwnd: 1, uid: 1, callback: 0xB00, icon: Some(1), tip: "old".into(), hidden: false, version: 3, exe: "x.exe".into() };
         let mut s: TrayStore<u8> = TrayStore::default();
         assert!(s.adopt(held.clone()));
         assert!(!s.adopt(held.clone()), "only once");
@@ -186,6 +187,7 @@ mod tests {
         let add = parse_tray(&nid(0, 956, 1 | 2 | 4, 1, 1, 0x401, 3, "new", 0, 0, 0, None)).unwrap();
         assert_eq!(s.apply(&add, Some(3), "x.exe"), (true, true));
         assert_eq!((s.icons().len(), s.icons()[0].callback, s.icons()[0].tip.as_str()), (1, 0x401, "new"));
+        assert_eq!(s.icons()[0].version, 0, "an added icon starts with the plain messages");
         // Now it is an ordinary icon: a second add is refused.
         assert_eq!(s.apply(&add, Some(3), "x.exe"), (false, false));
     }
