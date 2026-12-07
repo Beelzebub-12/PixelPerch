@@ -1,11 +1,12 @@
 //! The Screen time tab: the week at the left, its apps at the right.
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 use super::watch::Counter;
-use super::{DAYS, Log, time_text};
+use super::{DAYS, Log, time_text, week};
 use crate::calendar::dates::{Day, distance};
 use crate::clipboard::panel::{clear_confirmed, tick_ms};
 use crate::config::{Rgba, data_dir};
@@ -76,19 +77,19 @@ impl TimePanel {
         TimePanel { counter: None, log: Log::default(), shown: Shown::Today, icons: HashMap::new(), scroll: 0.0, clear_armed: None }
     }
 
-    /// The day looked at, or all of them.
-    fn day(&self, today: i64) -> Option<i64> {
+    /// The days looked at.
+    fn days(&self, today: i64) -> RangeInclusive<i64> {
         match self.shown {
-            Shown::Today => Some(today),
-            Shown::Day(d) => Some(d),
-            Shown::Week => None,
+            Shown::Today => today..=today,
+            Shown::Day(d) => d..=d,
+            Shown::Week => week(today),
         }
     }
 
     fn read(&mut self, ctx: &Ctx) {
         let Some(c) = &self.counter else { return };
         self.log = c.log();
-        for (name, _) in self.log.apps(None).iter().take(MOST) {
+        for (name, _) in self.log.apps(week(Day::today().number())).iter().take(MOST) {
             if !self.icons.contains_key(name) {
                 let icon = self.log.exe(name).and_then(|exe| exe_icon(ctx.dev, exe).ok());
                 self.icons.insert(name.clone(), icon);
@@ -126,10 +127,10 @@ impl TimePanel {
 
     fn draw_total(&self, p: &mut Painter, r: RectF, today: i64) {
         let theme = p.theme.clone();
-        let total = self.log.total(self.day(today));
+        let total = self.log.total(self.days(today));
         p.text(&time_text(total), RectF { h: 34.0, ..r }, &TextStyle { size: 25.0, weight: 600, color: theme.text, ..TextStyle::default() });
         let about = match self.shown {
-            Shown::Week => format!("{} a day", time_text(total / self.log.used_days().max(1) as u64)),
+            Shown::Week => format!("{} a day", time_text(total / self.log.used_days(week(today)).max(1) as u64)),
             Shown::Today => Day::from_number(today).text("dddd d MMMM"),
             Shown::Day(d) => format!("{}, {}", Day::from_number(d).text("dddd"), distance(Day::from_number(d), Day::from_number(today)).to_lowercase()),
         };
@@ -139,13 +140,13 @@ impl TimePanel {
     /// The last days as bars; a click shows one's apps.
     fn draw_days(&self, p: &mut Painter, r: RectF, today: i64, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let days: Vec<(i64, u64)> = (today - DAYS + 1..=today).map(|d| (d, self.log.total(Some(d)))).collect();
+        let days: Vec<(i64, u64)> = week(today).map(|d| (d, self.log.total(d..=d))).collect();
         let most = days.iter().map(|d| d.1).max().unwrap_or(0).max(1) as f32;
         let w = r.w / DAYS as f32;
         let room = r.h - LABEL_H - 4.0;
         for (i, (d, ms)) in days.into_iter().enumerate() {
             let cell = RectF { x: r.x + i as f32 * w, w, ..r };
-            let on = self.day(today).is_none_or(|only| only == d);
+            let on = self.days(today).contains(&d);
             let h = (ms as f32 / most * room).max(3.0);
             let bar = RectF { x: cell.x + (w - BAR_W) / 2.0, y: r.y + room - h, w: BAR_W, h };
             let color = if ms == 0 { faint(theme.text, 0x1C) } else if on { theme.accent } else { faint(theme.text, 0x40) };
@@ -158,7 +159,7 @@ impl TimePanel {
 
     fn draw_apps(&mut self, p: &mut Painter, r: RectF, today: i64) {
         let theme = p.theme.clone();
-        let apps = self.log.apps(self.day(today));
+        let apps = self.log.apps(self.days(today));
         let Some(most) = apps.first().map(|a| a.1.max(1) as f32) else {
             let mid = r.y + r.h / 2.0;
             let st = TextStyle { size: 13.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
@@ -264,11 +265,11 @@ mod tests {
     #[test]
     fn a_day_the_week_or_today() {
         let mut t = TimePanel::bare();
-        assert_eq!(t.day(100), Some(100));
+        assert_eq!(t.days(100), 100..=100);
         t.shown = Shown::Day(97);
-        assert_eq!(t.day(100), Some(97));
+        assert_eq!(t.days(100), 97..=97);
         t.shown = Shown::Week;
-        assert_eq!(t.day(100), None);
+        assert_eq!(t.days(100), 94..=100);
     }
 
     fn filled(p: &mut Painter) -> TimePanel {

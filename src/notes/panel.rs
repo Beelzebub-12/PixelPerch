@@ -104,10 +104,11 @@ impl NotesPanel {
     }
 
     fn new_note(&mut self) {
-        self.notes.retain(|n| !n.is_blank());
-        if self.notes.len() < MOST {
-            self.notes.insert(0, Note { text: String::new(), at_ms: now_unix_ms() });
+        if self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST {
+            return;
         }
+        self.notes.retain(|n| !n.is_blank());
+        self.notes.insert(0, Note { text: String::new(), at_ms: now_unix_ms() });
         self.scroll = 0.0;
         self.open_note(0);
     }
@@ -128,7 +129,8 @@ impl NotesPanel {
         let new = RectF { h: ROW_H, ..r };
         p.round_rect(new, ROW_H / 2.0, faint(theme.text, 0x1C));
         p.icon(GLYPH_NEW, RectF { x: new.x + 10.0, w: 16.0, ..new }, 11.0, theme.accent);
-        p.text("New note", RectF { x: new.x + 34.0, w: new.w - 40.0, ..new }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
+        let full = self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST;
+        p.text(if full { "No more fit" } else { "New note" }, RectF { x: new.x + 34.0, w: new.w - 40.0, ..new }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
         hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
 
         let list = RectF { y: r.y + ROW_H + 6.0, h: r.h - ROW_H - 6.0, ..r };

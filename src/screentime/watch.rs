@@ -229,7 +229,7 @@ mod tests {
         drop(c);
         assert!(locked(&state).off);
         let c = Counter::start(file.clone());
-        assert_eq!(c.log().total(Some(today)), 90_000);
+        assert_eq!(c.log().total(today..=today), 90_000);
         c.clear();
         drop(c);
         assert_eq!(kept::load::<Log>(&file), Log::default());

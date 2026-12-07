@@ -35,6 +35,16 @@ impl Item {
     }
 }
 
+/// What is kept.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shelf {
+    pub items: Vec<Item>,
+    /// Dragged out, files are moved as with cut and paste; otherwise they are
+    /// copied, and stay here for the next place.
+    pub moves: bool,
+}
+
 /// News from a drag over the island, and from the background.
 #[derive(Debug)]
 pub enum News {

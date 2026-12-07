@@ -62,14 +62,14 @@ impl Reminders {
         r
     }
 
-    /// Those of a day, the first one first, with their places for `remove`.
-    pub fn on(&self, d: Day) -> Vec<(usize, &Reminder)> {
-        self.list.iter().enumerate().filter(|(_, r)| r.day() == d).collect()
+    /// Those of a day, the first one first.
+    pub fn on(&self, d: Day) -> Vec<&Reminder> {
+        self.list.iter().filter(|r| r.day() == d).collect()
     }
 
     /// The next ones to come.
-    pub fn next(&self) -> impl Iterator<Item = (usize, &Reminder)> {
-        self.list.iter().enumerate().filter(|(_, r)| !r.said)
+    pub fn next(&self) -> impl Iterator<Item = &Reminder> {
+        self.list.iter().filter(|r| !r.said)
     }
 
     /// Said, but the user may not have been there.
@@ -89,8 +89,8 @@ impl Reminders {
         true
     }
 
-    pub fn remove(&mut self, i: usize) {
-        if i < self.list.len() {
+    pub fn remove(&mut self, at: i64, what: &str) {
+        if let Some(i) = self.list.iter().position(|r| r.at == at && r.what == what) {
             self.list.remove(i);
             self.changed();
         }
@@ -130,7 +130,7 @@ impl Reminders {
     /// Waits for the next one in the background, and only for that.
     fn wait(&self) {
         let run = WAIT.fetch_add(1, Ordering::Relaxed) + 1;
-        let (Some(tx), Some((_, next))) = (self.tx.clone(), self.next().next()) else { return };
+        let (Some(tx), Some(next)) = (self.tx.clone(), self.next().next()) else { return };
         let at = next.at;
         net::spawn("reminder", move || {
             while WAIT.load(Ordering::Relaxed) == run {
@@ -196,7 +196,7 @@ mod tests {
         assert!(r.take_due(NOW + 60).is_empty() && r.unseen());
         r.see();
         assert!(!r.unseen());
-        assert_eq!(r.next().map(|(_, r)| r.what.as_str()).collect::<Vec<_>>(), ["late"]);
+        assert_eq!(r.next().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["late"]);
         std::fs::remove_file(file).unwrap();
     }
 
@@ -213,9 +213,9 @@ mod tests {
         let mut r = Reminders::default();
         r.add("a", NOW + DAY_MIN);
         r.add("b", NOW + 5);
-        assert_eq!(r.on(Day::from_number(20_795)).iter().map(|(i, r)| (*i, r.what.as_str())).collect::<Vec<_>>(), [(1, "a")]);
-        r.remove(1);
-        r.remove(7);
+        assert_eq!(r.on(Day::from_number(20_795)).iter().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["a"]);
+        r.remove(NOW + DAY_MIN, "a");
+        r.remove(NOW + DAY_MIN, "b");
         assert_eq!(what(&r.list), ["b"]);
     }
 

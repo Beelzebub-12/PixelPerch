@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::System::Ole::DROPEFFECT_NONE;
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
 
-use super::{Item, News, look, same, with, without_moved};
+use super::{Item, News, Shelf, look, same, with, without_moved};
 use crate::clipboard::dragout::{self, DragPayload};
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
@@ -27,6 +27,7 @@ const TILE_H: f32 = 81.0;
 const TILE_MIN: f32 = 80.0;
 const GAP: f32 = 6.0;
 const PICTURE: f32 = 44.0;
+const SWITCH_W: f32 = 112.0;
 const RADIUS: f32 = 14.0;
 /// How much of the width the shelf has while files that can be converted are
 /// over the island.
@@ -49,12 +50,15 @@ pub enum ShelfAction {
     /// Held and moved, all of them are dragged out.
     All,
     DragAll,
+    /// Move what is dragged out, or copy it.
+    Moves(bool),
     Clear,
 }
 
 #[derive(Default)]
 pub struct ShelfPanel {
     items: Vec<Item>,
+    moves: bool,
     /// Where they are kept, once read.
     file: Option<PathBuf>,
     pictures: HashMap<String, ID2D1Bitmap1>,
@@ -98,7 +102,7 @@ impl ShelfPanel {
 
     fn load(&mut self, file: PathBuf) {
         if self.file.is_none() {
-            self.items = kept::load(&file);
+            Shelf { items: self.items, moves: self.moves } = kept::load(&file);
             self.file = Some(file);
         }
     }
@@ -109,8 +113,12 @@ impl ShelfPanel {
         }
         self.items = items;
         self.pictures.retain(|p, _| self.items.iter().any(|i| i.path == *p));
+        self.save();
+    }
+
+    fn save(&self) {
         let Some(file) = &self.file else { return };
-        if let Err(e) = kept::save(file, &self.items) {
+        if let Err(e) = kept::save(file, &Shelf { items: self.items.clone(), moves: self.moves }) {
             log::debug(&format!("keeping the shelf failed: {e}"));
         }
     }
@@ -136,8 +144,8 @@ impl ShelfPanel {
         self.set(items);
     }
 
-    /// Drags files out, as from their folder: the place they are dropped on
-    /// copies or moves them. Then they leave the shelf.
+    /// Drags files out. Copied ones stay for the next place; moved ones leave
+    /// the shelf.
     fn drag(&mut self, files: Vec<String>, tx: &EventSender) {
         let files: Vec<String> = files.into_iter().filter(|f| !self.gone.contains(f)).collect();
         if files.is_empty() {
@@ -145,14 +153,16 @@ impl ShelfPanel {
         }
         self.trouble = None;
         let ours = |i: &Item| files.iter().any(|f| same(f, &i.path));
-        match dragout::drag(DragPayload::Files(&files), dragout::ANY) {
+        match dragout::drag(DragPayload::Files(&files), if self.moves { dragout::MOVE } else { DROPEFFECT_COPY }) {
             // Also when Explorer moves them itself: then they are gone soon.
-            Ok(DROPEFFECT_NONE) => {
+            Ok(Some(DROPEFFECT_NONE)) => {
                 let items = self.items.iter().map(|i| Item { out: i.out || ours(i), ..i.clone() }).collect();
                 self.set(items);
                 self.look(MOVED_AFTER, tx);
             }
-            Ok(_) => {
+            Ok(None) => {}
+            Ok(_) if !self.moves => {}
+            Ok(Some(_)) => {
                 let items = self.items.iter().filter(|i| !ours(i)).cloned().collect();
                 self.set(items);
             }
@@ -195,8 +205,28 @@ impl ShelfPanel {
         if self.items.len() > 1 {
             pill(p, Some(GLYPH_ALL), "Drag all", ShelfAction::All);
         }
+        self.draw_switch(p, RectF { w: right - r.x, ..r }, hits);
+        right -= SWITCH_W + GAP;
         let words = format!("{} on the shelf", self.items.len());
         p.text(self.trouble.unwrap_or(&words), RectF { x: r.x + 2.0, w: right - r.x - 4.0, ..r }, &st);
+    }
+
+    /// Copy or Move, at the right end of `r`.
+    fn draw_switch(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let whole = RectF { x: r.x + r.w - SWITCH_W, w: SWITCH_W, ..r };
+        p.round_rect(whole, whole.h / 2.0, faint(theme.text, 0x12));
+        let w = SWITCH_W / 2.0;
+        for (i, (label, moves)) in [("Copy", false), ("Move", true)].into_iter().enumerate() {
+            let half = RectF { x: whole.x + i as f32 * w, w, ..whole };
+            let on = self.moves == moves;
+            if on {
+                p.round_rect(half.inset(2.0), half.h / 2.0 - 2.0, faint(theme.accent, 0x40));
+            }
+            let color = if on { theme.text } else { theme.subtext };
+            p.text(label, half, &TextStyle { size: 12.0, weight: 600, color, align: Align::Center, ..TextStyle::default() });
+            hits.push(HitRegion { rect: half, action: Action::Shelf(ShelfAction::Moves(moves)), drag: false });
+        }
     }
 
     fn draw_tile(&self, p: &mut Painter, r: RectF, i: &Item, hits: &mut Vec<HitRegion>) {
@@ -291,6 +321,11 @@ impl Panel for ShelfPanel {
                 self.trouble = None;
                 self.set(items);
             }
+            ShelfAction::Moves(on) => {
+                self.moves = *on;
+                self.trouble = None;
+                self.save();
+            }
             ShelfAction::All => self.trouble = Some("Hold it down and drag"),
             ShelfAction::Clear => {
                 self.trouble = None;
@@ -350,11 +385,13 @@ mod tests {
         let file = kept::test_file("shelf");
         let mut s = ShelfPanel::new();
         s.load(file.clone());
+        assert!(!s.moves, "files are only moved once that was chosen");
+        s.moves = true;
         s.take(&["D:/a.txt".into(), "D:/b".into()]);
         let mut again = ShelfPanel::new();
         again.load(file.clone());
         assert_eq!(again.items, s.items);
-        assert_eq!(again.items.len(), 2);
+        assert_eq!((again.items.len(), again.moves), (2, true));
         std::fs::remove_file(file).unwrap();
     }
 

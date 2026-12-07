@@ -55,7 +55,8 @@ pub enum CalAction {
     Today,
     /// Into the box for a new reminder.
     Write,
-    Remove(usize),
+    /// The one at this time, with these words.
+    Remove(i64, String),
 }
 
 pub struct CalendarPanel {
@@ -106,7 +107,7 @@ impl CalendarPanel {
             self.field.text.clear();
             let day = Day::from_number(at.div_euclid(DAY_MIN));
             self.go_to(day);
-            let mine = self.reminders.on(day).iter().position(|(_, r)| r.at == at && r.what == what).unwrap_or(0);
+            let mine = self.reminders.on(day).iter().position(|r| r.at == at && r.what == what).unwrap_or(0);
             self.first = mine;
         }
     }
@@ -127,7 +128,7 @@ impl CalendarPanel {
         self.picked = d;
         self.month = Month::of(d);
         // Those still to come are what matters.
-        self.first = self.reminders.on(d).iter().position(|(_, r)| !r.said).unwrap_or(0);
+        self.first = self.reminders.on(d).iter().position(|r| !r.said).unwrap_or(0);
     }
 
     fn draw_day(&self, p: &mut Painter, r: RectF, today: Day) {
@@ -148,7 +149,7 @@ impl CalendarPanel {
         let of_day = self.reminders.on(self.picked);
         if of_day.is_empty() {
             let st = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
-            let next = self.reminders.next().next().map(|(_, n)| (when_text(n.at, remind::now()), n.what.clone()));
+            let next = self.reminders.next().next().map(|n| (when_text(n.at, remind::now()), n.what.clone()));
             p.text("No reminders on this day", RectF { h: 20.0, ..r }, &st);
             if let Some((when, what)) = next {
                 p.text(&format!("Next: {when}"), RectF { y: r.y + 28.0, h: 17.0, ..r }, &TextStyle { weight: 600, ..st });
@@ -156,17 +157,17 @@ impl CalendarPanel {
             }
             return;
         }
-        let rows: Vec<Row> = of_day.iter().map(|(_, one)| Row::of(p, one, r.w)).collect();
+        let rows: Vec<Row> = of_day.iter().map(|one| Row::of(p, one, r.w)).collect();
         let heights: Vec<f32> = rows.iter().map(|w| w.h).collect();
         let (first, shown) = fitting(&heights, self.first, r.h, MORE_H);
         self.first = first;
         let mut y = r.y;
-        for ((i, one), row) in of_day.iter().zip(&rows).skip(first).take(shown) {
+        for (one, row) in of_day.iter().zip(&rows).skip(first).take(shown) {
             let at = RectF { y, h: row.h, ..r };
             row.draw(p, at, one);
             let x = RectF { x: r.x + r.w - 22.0, w: 22.0, h: ROW_H, ..at };
             p.icon(GLYPH_REMOVE, x, 9.0, theme.subtext);
-            hits.push(HitRegion { rect: x, action: Action::Cal(CalAction::Remove(*i)), drag: false });
+            hits.push(HitRegion { rect: x, action: Action::Cal(CalAction::Remove(one.at, one.what.clone())), drag: false });
             y += row.h;
         }
         let hidden = of_day.len() - shown;
@@ -237,7 +238,7 @@ impl CalendarPanel {
                 if ours { theme.text } else { dim }
             };
             let weight = if *d == today || *d == self.picked { 700 } else { 400 };
-            if self.reminders.on(*d).iter().any(|(_, r)| !r.said) {
+            if self.reminders.on(*d).iter().any(|r| !r.said) {
                 let dot = if *d == today { on_accent(theme.accent) } else { theme.accent };
                 p.circle(cell.x + cw / 2.0, mark.y + MARK - 3.5, 1.8, dot);
             }
@@ -361,7 +362,7 @@ impl Panel for CalendarPanel {
             CalAction::Pick(d) => self.go_to(*d),
             CalAction::Today => self.go_to(Day::today()),
             CalAction::Write => self.field.focus(ctx.hwnd),
-            CalAction::Remove(i) => self.reminders.remove(*i),
+            CalAction::Remove(at, what) => self.reminders.remove(*at, what),
         }
         true
     }

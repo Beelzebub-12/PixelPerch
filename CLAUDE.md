@@ -189,7 +189,8 @@ is installed only on a click.
   buttons for calls was built and taken out again: it broke with every update
   of the apps. Snap zones and a colour picker were declined too.
 - **The shelf never copies, moves or deletes files itself.** It keeps paths. What
-  it is given is never taken as a move; dragged out, the target decides.
+  it is given is never taken as a move; dragged out, the target copies, or
+  moves when the user has chosen that.
 - **Screen time** knows apps by name and minutes only: no titles, no addresses.
 - **Updates are never silent** and always signed.
 - **Files are never overwritten** by the converter, and originals only read.

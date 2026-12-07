@@ -6,17 +6,18 @@ use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop, IDropSource, IDropSource_Impl,
+    CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DoDragDrop, IDropSource, IDropSource_Impl,
 };
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
-use windows::Win32::UI::Shell::SHCreateDataObject;
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+use windows::Win32::UI::Shell::{CFSTR_PREFERREDDROPEFFECT, SHCreateDataObject};
 use windows::Win32::Foundation::S_OK;
 use windows::core::{BOOL, HRESULT, Result, implement};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// As from a folder: where it is dropped copies, moves or links it.
-pub const ANY: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
+/// Moved where that is possible; a chat or a web page still gets its copy.
+pub const MOVE: DROPEFFECT = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -83,9 +84,9 @@ fn put(obj: &IDataObject, format: u16, data: &[u8]) -> Result<()> {
 }
 
 /// Runs the drag (a modal loop until the drop or Esc). Returns once done,
-/// with what was done of the `allowed`: nothing also when Windows moves
-/// files by itself.
-pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<DROPEFFECT> {
+/// with what was done of the `allowed`: `None` for Esc, no effect when it was
+/// refused, and also when Windows moves files by itself.
+pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<Option<DROPEFFECT>> {
     unsafe {
         let obj: IDataObject = SHCreateDataObject(None, None, None)?;
         match p {
@@ -95,12 +96,15 @@ pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<DROPEFFECT> {
             }
             DragPayload::Files(f) => put(&obj, CF_HDROP.0, &dropfiles_bytes(f))?,
         }
+        // Explorer copies to another drive unless it is told.
+        let want = if allowed.0 & DROPEFFECT_MOVE.0 != 0 { DROPEFFECT_MOVE } else { DROPEFFECT_COPY };
+        put(&obj, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) as u16, &want.0.to_le_bytes())?;
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT(0);
         RUNNING.store(true, Ordering::Relaxed);
         let done = DoDragDrop(&obj, &source, allowed, &mut effect);
         RUNNING.store(false, Ordering::Relaxed);
         done.ok()?;
-        Ok(if done == DRAGDROP_S_DROP { effect } else { DROPEFFECT(0) })
+        Ok((done == DRAGDROP_S_DROP).then_some(effect))
     }
 }

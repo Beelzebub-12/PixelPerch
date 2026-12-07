@@ -124,9 +124,13 @@ the PC was off, you see it at the next start.
 ### The file shelf
 
 Hold the files over the pill until it opens, and drop them on "Keep on the
-shelf". They stay where they are; the shelf only remembers them. Dragged out
-again, they behave as if you dragged them from their own folder: Windows moves
-them on the same drive and copies them to another one. Hold Ctrl to copy.
+shelf". They stay where they are; the shelf only remembers them. The switch at
+the top says what dragging out does:
+
+- **Copy**: like copy and paste. The original stays, and the file stays on the
+  shelf for the next place.
+- **Move**: like cut and paste. The file goes to the new folder and leaves the
+  shelf.
 
 ### Convert files
 
@@ -223,7 +227,7 @@ another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`.
 | Notes | `notes.json` |
 | Reminders, until a week after their time | `reminders.json` |
 | Where the files on the shelf are, not the files themselves | `shelf.json` |
-| How long each app was in front, for the last 7 days | `screentime.json` |
+| How long each app was in front, for at most 14 days | `screentime.json` |
 
 Copies from password managers are encrypted, so only your Windows account can
 read them. You can also leave them out, in Settings.
