@@ -73,6 +73,12 @@ pub struct Field {
 }
 
 impl Field {
+    /// Being typed into, for a picture: without a window.
+    #[cfg(test)]
+    pub fn typed(text: &str) -> Field {
+        Field { text: text.into(), keys: Keyboard { active: true, ..Keyboard::default() } }
+    }
+
     pub fn active(&self) -> bool {
         self.keys.active()
     }

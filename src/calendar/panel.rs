@@ -1,6 +1,7 @@
 //! The Calendar tab: the picked day and its reminders at the left, its month
 //! at the right.
 
+use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_METRICS, IDWriteTextLayout};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
@@ -35,6 +36,9 @@ const TICK_MS: u32 = 1000;
 const DAY_H: f32 = 64.0;
 const ROW_H: f32 = 25.0;
 const WRITE_H: f32 = 30.0;
+/// Four lines of a long one, and the line saying there are more.
+const WORDS_MOST: f32 = 64.0;
+const MORE_H: f32 = 15.0;
 
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_DONE: char = '\u{E73E}';
@@ -122,7 +126,8 @@ impl CalendarPanel {
     fn go_to(&mut self, d: Day) {
         self.picked = d;
         self.month = Month::of(d);
-        self.first = 0;
+        // Those still to come are what matters.
+        self.first = self.reminders.on(d).iter().position(|(_, r)| !r.said).unwrap_or(0);
     }
 
     fn draw_day(&self, p: &mut Painter, r: RectF, today: Day) {
@@ -143,25 +148,31 @@ impl CalendarPanel {
         let of_day = self.reminders.on(self.picked);
         if of_day.is_empty() {
             let st = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
-            let next = self.reminders.next().next().map(|(_, n)| format!("{}: {}", when_text(n.at, remind::now()), n.what));
+            let next = self.reminders.next().next().map(|(_, n)| (when_text(n.at, remind::now()), n.what.clone()));
             p.text("No reminders on this day", RectF { h: 20.0, ..r }, &st);
-            if let Some(next) = next {
-                p.text("Next", RectF { y: r.y + 26.0, h: 16.0, ..r }, &TextStyle { size: 11.0, weight: 600, ..st });
-                p.text(&next, RectF { y: r.y + 41.0, h: 18.0, ..r }, &TextStyle { color: theme.text, ..st });
+            if let Some((when, what)) = next {
+                p.text(&format!("Next: {when}"), RectF { y: r.y + 28.0, h: 17.0, ..r }, &TextStyle { weight: 600, ..st });
+                p.text(&what, RectF { y: r.y + 45.0, h: 18.0, ..r }, &TextStyle { color: theme.text, ..st });
             }
             return;
         }
-        let rows = ((r.h / ROW_H) as usize).max(1);
-        self.first = self.first.min(of_day.len().saturating_sub(rows));
-        for (n, (i, one)) in of_day.iter().skip(self.first).take(rows).enumerate() {
-            let row = RectF { y: r.y + n as f32 * ROW_H, h: ROW_H, ..r };
-            // The last row says when there are more.
-            let more = of_day.len() - self.first - rows.min(of_day.len() - self.first);
-            let words = if n + 1 == rows && more > 0 { format!("{}  (+{more})", one.what) } else { one.what.clone() };
-            draw_reminder(p, row, one, &words);
-            let x = RectF { x: row.x + row.w - 22.0, w: 22.0, ..row };
+        let rows: Vec<Row> = of_day.iter().map(|(_, one)| Row::of(p, one, r.w)).collect();
+        let heights: Vec<f32> = rows.iter().map(|w| w.h).collect();
+        let (first, shown) = fitting(&heights, self.first, r.h, MORE_H);
+        self.first = first;
+        let mut y = r.y;
+        for ((i, one), row) in of_day.iter().zip(&rows).skip(first).take(shown) {
+            let at = RectF { y, h: row.h, ..r };
+            row.draw(p, at, one);
+            let x = RectF { x: r.x + r.w - 22.0, w: 22.0, h: ROW_H, ..at };
             p.icon(GLYPH_REMOVE, x, 9.0, theme.subtext);
             hits.push(HitRegion { rect: x, action: Action::Cal(CalAction::Remove(*i)), drag: false });
+            y += row.h;
+        }
+        let hidden = of_day.len() - shown;
+        if hidden > 0 {
+            let st = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
+            p.text(&format!("{hidden} more, scroll here"), RectF { x: r.x + 20.0, y, w: r.w - 20.0, h: MORE_H }, &st);
         }
     }
 
@@ -236,16 +247,66 @@ impl CalendarPanel {
     }
 }
 
-fn draw_reminder(p: &mut Painter, r: RectF, one: &Reminder, words: &str) {
-    let theme = p.theme.clone();
-    let (glyph, color) = if one.said { (GLYPH_DONE, theme.subtext) } else { (GLYPH_BELL, theme.accent) };
-    p.icon(glyph, RectF { w: 14.0, ..r }, 11.0, color);
-    let time = TextStyle { size: 12.0, weight: 600, color: if one.said { theme.subtext } else { theme.text }, ..TextStyle::default() };
-    let at = time_of(one.at.rem_euclid(DAY_MIN) as u16);
-    let tw = p.text_width(&at, &time).ceil() + 1.0;
-    p.text(&at, RectF { x: r.x + 20.0, w: tw, ..r }, &time);
-    let x = r.x + 20.0 + tw + 7.0;
-    p.text(words, RectF { x, w: r.x + r.w - 24.0 - x, ..r }, &TextStyle { weight: 400, ..time });
+/// Which of the rows show from `first` on in `room`, as (first, how many).
+/// When not all do, `more` is kept free for saying so.
+fn fitting(heights: &[f32], first: usize, room: f32, more: f32) -> (usize, usize) {
+    if heights.iter().sum::<f32>() <= room {
+        return (0, heights.len());
+    }
+    let fits = |h: &mut f32, row: &f32| {
+        *h += row;
+        (*h <= room - more).then_some(())
+    };
+    // The last page is full.
+    let last = heights.iter().rev().scan(0.0, fits).count().max(1);
+    let first = first.min(heights.len() - last);
+    (first, heights[first..].iter().scan(0.0, fits).count().max(1))
+}
+
+/// A reminder in the day's list: on one line, or its words below the time.
+struct Row {
+    h: f32,
+    lines: Option<IDWriteTextLayout>,
+}
+
+impl Row {
+    fn time(one: &Reminder) -> String {
+        time_of(one.at.rem_euclid(DAY_MIN) as u16)
+    }
+
+    fn style(p: &Painter, one: &Reminder) -> TextStyle {
+        TextStyle { size: 12.0, weight: 600, color: if one.said { p.theme.subtext } else { p.theme.text }, ..TextStyle::default() }
+    }
+
+    fn of(p: &Painter, one: &Reminder, w: f32) -> Row {
+        let bold = Self::style(p, one);
+        let soft = TextStyle { weight: 400, ..bold };
+        let used = p.text_width(&Self::time(one), &bold) + p.text_width(&one.what, &soft);
+        let lines = (used + 52.0 > w).then(|| p.lines(&one.what, w - 24.0, &soft)).flatten();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        match lines {
+            Some(l) if unsafe { l.GetMetrics(&mut m) }.is_ok() => Row { h: ROW_H + m.height.min(WORDS_MOST) + 1.0, lines: Some(l) },
+            _ => Row { h: ROW_H, lines: None },
+        }
+    }
+
+    fn draw(&self, p: &mut Painter, r: RectF, one: &Reminder) {
+        let theme = p.theme.clone();
+        let line = RectF { h: ROW_H, ..r };
+        let (glyph, color) = if one.said { (GLYPH_DONE, theme.subtext) } else { (GLYPH_BELL, theme.accent) };
+        p.icon(glyph, RectF { w: 14.0, ..line }, 11.0, color);
+        let (time, at) = (Self::style(p, one), Self::time(one));
+        let tw = p.text_width(&at, &time).ceil() + 1.0;
+        p.text(&at, RectF { x: r.x + 20.0, w: tw, ..line }, &time);
+        let Some(l) = &self.lines else {
+            let x = r.x + 20.0 + tw + 7.0;
+            p.text(&one.what, RectF { x, w: r.x + r.w - 24.0 - x, ..line }, &TextStyle { weight: 400, ..time });
+            return;
+        };
+        p.push_clip(RectF { y: r.y + ROW_H - 4.0, h: r.h - ROW_H + 3.0, ..r });
+        p.draw_lines(l, r.x + 20.0, r.y + ROW_H - 4.0, time.color);
+        p.pop_clip();
+    }
 }
 
 /// Black or white, whichever reads better on the accent.
@@ -393,9 +454,41 @@ mod tests {
     }
 
     #[test]
+    fn a_full_day_scrolls_to_its_last_reminder_and_no_further() {
+        assert_eq!(fitting(&[25.0, 25.0], 5, 100.0, 15.0), (0, 2));
+        let many = [25.0; 7];
+        assert_eq!(fitting(&many, 0, 100.0, 15.0), (0, 3));
+        assert_eq!(fitting(&many, 2, 100.0, 15.0), (2, 3));
+        assert_eq!(fitting(&many, 99, 100.0, 15.0), (4, 3));
+        // Long ones: at least one always shows.
+        assert_eq!(fitting(&[25.0, 89.0, 25.0], 1, 80.0, 15.0), (1, 1));
+    }
+
+    #[test]
     fn numbers_stay_readable_on_any_accent() {
         assert_eq!(on_accent(Rgba(0x2B, 0xE4, 0xEA, 0xFF)).0, 0x10);
         assert_eq!(on_accent(Rgba(0x10, 0x20, 0x90, 0xFF)).0, 0xFF);
+    }
+
+    /// Its other looks: typing with a full day, and an empty day.
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn look_calendar() {
+        let small = std::env::var("NP_WIDTH").is_ok_and(|w| w == "520");
+        let mut c = CalendarPanel::bare();
+        let today = Day::today().number() * DAY_MIN;
+        c.reminders.add("Ask the landlord about the broken window in the kitchen", today + 2 * DAY_MIN + 600);
+        if small {
+            c.picked = Day::from_number(Day::today().number() + 2);
+            c.field = Field::typed("");
+        } else {
+            for (i, what) in ["Stretch", "Ask the landlord about the broken window", "Water the plants", "Call Mum", "Read", "Sleep"].iter().enumerate() {
+                c.reminders.add(what, today + i as i64 * 60);
+            }
+            c.reminders.take_due(today + 100);
+            c.field = Field::typed("ask about the broken window in the kitchen tomorrow at 18:30");
+        }
+        crate::ui::painter::shot::tab(PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
     }
 
     #[test]
