@@ -333,6 +333,12 @@ pub fn tiles(st: &ControlsState) -> Vec<TileSpec> {
     ]
 }
 
+/// What this PC doesn't have goes to the end; the rest keeps its order.
+fn present_first(mut all: Vec<TileSpec>) -> Vec<TileSpec> {
+    all.sort_by_key(|t| t.state == TileState::Missing);
+    all
+}
+
 /// The service call for flipping a tile, and the new value to show.
 fn flip(st: &mut ControlsState, id: TileId) -> Option<ControlAction> {
     fn toggle(v: &mut Option<bool>) -> Option<bool> {
@@ -673,7 +679,7 @@ impl ControlsPanel {
     }
 
     fn draw_tiles(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
-        let all = tiles(st);
+        let all = present_first(tiles(st));
         let n_pages = pages(all.len());
         let page = self.page.min(n_pages - 1);
         let grid = RectF { w: r.w - DOTS_W, ..r };
@@ -806,8 +812,8 @@ fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut Vec<HitRegio
             p.icon(GLYPH_CHEVRON, right, 11.0, fg);
             if live {
                 hits.push(HitRegion { rect: left, action: Action::Ctl(CtlAction::Toggle(t.id)), drag: false });
+                hits.push(HitRegion { rect: right, action: Action::Ctl(CtlAction::More(t.id)), drag: false });
             }
-            hits.push(HitRegion { rect: right, action: Action::Ctl(CtlAction::More(t.id)), drag: false });
         }
         TileKind::Open(chevron) => {
             if chevron {
@@ -1137,5 +1143,23 @@ mod tests {
             ..state()
         });
         crate::ui::painter::shot::tab(PanelId::Controls, |p, area, hits| c.draw(p, area, hits));
+    }
+
+    /// A desktop PC on a cable: no radios, battery, microphone or brightness.
+    #[test]
+    fn a_pc_without_any_of_it_shows_grey_tiles_that_do_nothing() {
+        let mut c = ControlsPanel::new();
+        c.state = Some(ControlsState { volume: Some((0.4, false)), ..ControlsState::default() });
+        let mut hits = Vec::new();
+        crate::ui::painter::shot::take("controls-bare", 528, 202, |p| c.draw(p, RectF { x: 0.0, y: 0.0, w: 528.0, h: 202.0 }, &mut hits));
+        let has = |a: CtlAction| hits.iter().any(|h| matches!(&h.action, Action::Ctl(b) if *b == a));
+        for id in [TileId::Wifi, TileId::Bluetooth, TileId::Airplane, TileId::EnergySaver] {
+            assert!(!has(CtlAction::Toggle(id)) && !has(CtlAction::More(id)), "{id:?}");
+        }
+        assert!(has(CtlAction::Toggle(TileId::LiveCaptions)));
+        // What there is fills the first places.
+        let order = present_first(tiles(c.state.as_ref().unwrap()));
+        let ids: Vec<TileId> = order.iter().take(5).map(|t| t.id).collect();
+        assert_eq!(ids, [TileId::Accessibility, TileId::LiveCaptions, TileId::Cast, TileId::Project, TileId::Wifi]);
     }
 }

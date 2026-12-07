@@ -121,9 +121,8 @@ with a password, and videos Windows can't play, can't be converted.
 
 A click on a tile switches it. The **›** opens a page inside the island: Wi-Fi
 networks, Bluetooth devices, accessibility, projecting and casting. Scroll over
-the tiles for the second page. A grey tile means this PC doesn't have that
-feature. Energy saver opens Windows Settings, because Windows doesn't let apps
-switch it.
+the tiles for the second page. What your PC doesn't have, such as Wi-Fi on a
+desktop with a cable, is grey and comes last.
 
 ## The dock
 
