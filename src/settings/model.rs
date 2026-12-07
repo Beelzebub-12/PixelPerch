@@ -1,24 +1,18 @@
 //! What the Settings window shows: pages of rows, each bound to one config
 //! key. Pure data plus the small maths the window needs.
 
-use crate::config::{Backdrop, BarApps, BarEdge, BarHide, BarMonitors, BarShape, Config, Dodge, FollowMode, Idle, Shape, SortBy};
+use crate::config::{Backdrop, BarApps, BarEdge, BarHide, BarMonitors, BarShape, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
 use crate::layout::OPEN_WIDTH_MIN;
+use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
 
-/// Every panel, in the order tabs appear when switched back on.
-pub const ALL_PANELS: [(&str, &str); 11] = [
-    ("music", "Music"),
-    ("search", "Search"),
-    ("ai", "AI"),
-    ("calendar", "Calendar"),
-    ("widgets", "Widgets"),
-    ("wallpapers", "Wallpapers"),
-    ("tools", "Tools"),
-    ("taskmgr", "Task Manager"),
-    ("clipboard", "Clipboard"),
-    ("notifications", "Notifications"),
-    ("controls", "Quick Controls"),
-];
+/// What to say about a tab besides its name.
+fn panel_words(id: PanelId) -> &'static str {
+    match id {
+        PanelId::ScreenTime => "Off: nothing is counted. It never leaves your PC.",
+        _ => "",
+    }
+}
 
 const SEARCH_KEYS: &[(&str, &str)] = &[("alt+space", "Alt+Space"), ("ctrl+space", "Ctrl+Space"), ("off", "Off")];
 const SHOT_KEYS: &[(&str, &str)] = &[("ctrl+printscreen", "Ctrl+Print Screen"), ("ctrl+shift+s", "Ctrl+Shift+S"), ("off", "Off")];
@@ -256,9 +250,9 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: "Tabs",
             glyph: '\u{E8A9}',
-            rows: ALL_PANELS
+            rows: PANELS
                 .iter()
-                .map(|(name, label)| row(label, "", Control::Panel(name)))
+                .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title(), panel_words(id), Control::Panel(name))))
                 .chain([
                     row(
                         "Search key",
@@ -341,13 +335,7 @@ pub fn pages() -> Vec<Page> {
 /// The `panels` list after switching `name` on or off; switched-on tabs go
 /// back to their usual place relative to the others.
 pub fn toggle_panel(current: &[String], name: &str, on: bool) -> Vec<String> {
-    let mut out: Vec<String> = current.iter().filter(|p| p.as_str() != name).cloned().collect();
-    if on {
-        let rank = |n: &str| ALL_PANELS.iter().position(|(p, _)| *p == n).unwrap_or(usize::MAX);
-        let at = out.iter().position(|p| rank(p) > rank(name)).unwrap_or(out.len());
-        out.insert(at, name.to_string());
-    }
-    out
+    if on { with_panel(current, name) } else { current.iter().filter(|p| p.as_str() != name).cloned().collect() }
 }
 
 /// The slider value under `frac` (0..=1 along the track), snapped to `step`.

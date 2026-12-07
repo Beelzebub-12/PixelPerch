@@ -191,6 +191,27 @@ impl Default for Theme {
     }
 }
 
+/// Every tab, in the usual order.
+pub const PANELS: [&str; 14] = [
+    "music", "search", "ai", "calendar", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls",
+];
+
+/// Which tabs there were when `panels` was written.
+pub const PANELS_VERSION: u32 = 1;
+
+/// Tabs that came later, and with which version.
+const LATER_PANELS: [(&str, u32); 3] = [("notes", 1), ("shelf", 1), ("screentime", 1)];
+
+/// `list` with the tab `name` after the one it usually comes after (or the
+/// next one before that which is there).
+pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
+    let mut out: Vec<String> = list.iter().filter(|p| p.as_str() != name).cloned().collect();
+    let before = PANELS.iter().position(|p| *p == name).unwrap_or(PANELS.len());
+    let at = PANELS[..before].iter().rev().find_map(|b| out.iter().position(|p| p == b)).map_or(0, |i| i + 1);
+    out.insert(at, name.to_string());
+    out
+}
+
 fn builtin_themes() -> [(&'static str, Theme); 4] {
     let solid = |tint| Theme { backdrop: Backdrop::Solid, tint, ..Theme::default() };
     [
@@ -504,6 +525,9 @@ pub struct Config {
     pub theme: String,
     pub themes: BTreeMap<String, Theme>,
     pub panels: Vec<String>,
+    /// `PANELS_VERSION` when `panels` was written: tabs that came later are
+    /// added to it, those left out on purpose aren't.
+    pub panels_version: u32,
     pub popups: PopupsCfg,
     pub music: MusicCfg,
     pub clipboard: ClipboardCfg,
@@ -524,9 +548,8 @@ impl Default for Config {
             island: IslandCfg::default(),
             theme: "glass".into(),
             themes: BTreeMap::new(),
-            panels: ["music", "search", "ai", "calendar", "widgets", "wallpapers", "tools", "taskmgr", "clipboard", "notifications", "controls"]
-                .map(String::from)
-                .to_vec(),
+            panels: PANELS.map(String::from).to_vec(),
+            panels_version: 0,
             popups: PopupsCfg::default(),
             music: MusicCfg::default(),
             clipboard: ClipboardCfg::default(),
@@ -549,6 +572,18 @@ impl Config {
     fn add_builtin_themes(&mut self) {
         for (name, theme) in builtin_themes() {
             self.themes.entry(name.to_string()).or_insert(theme);
+        }
+    }
+
+    /// Adds the tabs that are newer than the user's list of them.
+    fn add_later_panels(&mut self) {
+        if self.panels.is_empty() {
+            return;
+        }
+        for (name, since) in LATER_PANELS {
+            if since > self.panels_version && !self.panels.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                self.panels = with_panel(&self.panels, name);
+            }
         }
     }
 
@@ -584,6 +619,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         message: e.message().to_string(),
     })?;
     cfg.add_builtin_themes();
+    cfg.add_later_panels();
     Ok(cfg)
 }
 
@@ -664,12 +700,20 @@ mod tests {
     #[test]
     fn empty_text_gives_defaults() {
         let c = parse("").unwrap();
-        assert_eq!(c.panels, ["music", "search", "ai", "calendar", "widgets", "wallpapers", "tools", "taskmgr", "clipboard", "notifications", "controls"]);
+        assert_eq!(c.panels, PANELS);
         assert_eq!(c.theme, "glass");
         assert!(!c.music.lyrics);
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
+    }
+
+    #[test]
+    fn new_tabs_join_an_older_list_once() {
+        let panels = |text: &str| parse(text).unwrap().panels;
+        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "notes", "shelf", "screentime", "clipboard"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "notes", "tools", "shelf", "screentime"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "tools"]);
     }
 
     #[test]

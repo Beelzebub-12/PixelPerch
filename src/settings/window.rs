@@ -526,7 +526,7 @@ impl Win {
                 if list.is_empty() {
                     return; // At least one tab stays.
                 }
-                self.write("", "panels", &toml_array(&list));
+                self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
             }
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
             Hit::Unmute(app) => {
@@ -578,7 +578,11 @@ impl Win {
 
     /// Sets one key in config.toml (the island reloads it by itself).
     fn write(&mut self, table: &str, key: &str, value: &str) {
-        match super::edit::save_key(table, key, value) {
+        self.write_all(table, &[(key, value)]);
+    }
+
+    fn write_all(&mut self, table: &str, keys: &[(&str, &str)]) {
+        match super::edit::save_keys(table, keys) {
             Ok(c) => self.cfg = c,
             Err(e) => log::debug(&format!("settings: {e}")),
         }

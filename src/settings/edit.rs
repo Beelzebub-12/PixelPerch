@@ -83,6 +83,11 @@ fn value_end(lines: &[String], i: usize) -> usize {
 /// Sets one key in config.toml on disk (the island reloads it by itself).
 /// Refuses a change the config would reject; returns the new config.
 pub fn save_key(table: &str, key: &str, value: &str) -> Result<crate::config::Config, String> {
+    save_keys(table, &[(key, value)])
+}
+
+/// Sets several keys of one table at once.
+pub fn save_keys(table: &str, keys: &[(&str, &str)]) -> Result<crate::config::Config, String> {
     let path = crate::config::config_path();
     let old = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -90,8 +95,8 @@ pub fn save_key(table: &str, key: &str, value: &str) -> Result<crate::config::Co
         // Locked or damaged: writing now would lose every other setting.
         Err(e) => return Err(format!("can't read the settings: {e}")),
     };
-    let new = set_value(&old, table, key, value);
-    let cfg = crate::config::parse(&new).map_err(|e| format!("refused {table}.{key} = {value}: {e}"))?;
+    let new = keys.iter().fold(old, |text, (key, value)| set_value(&text, table, key, value));
+    let cfg = crate::config::parse(&new).map_err(|e| format!("refused {table} {keys:?}: {e}"))?;
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, &new).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("save failed: {e}"))?;
     Ok(cfg)
