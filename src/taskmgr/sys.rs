@@ -351,7 +351,13 @@ pub fn file_description(path: &str) -> Option<String> {
         return None;
     }
     let text = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
-    let s = String::from_utf16_lossy(text).trim_end_matches('\0').trim().to_string();
+    first_string(text)
+}
+
+/// Up to the first zero: some programs give a wrong length, and what follows
+/// in their resources comes along.
+fn first_string(text: &[u16]) -> Option<String> {
+    let s = String::from_utf16_lossy(text.split(|c| *c == 0).next()?).trim().to_string();
     (!s.is_empty()).then_some(s)
 }
 
@@ -381,5 +387,17 @@ impl Names {
     /// Drop cached admin results for processes that are gone.
     pub fn retain(&mut self, alive: &std::collections::HashSet<ProcId>) {
         self.admin.retain(|id, _| alive.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_ends_at_its_first_zero() {
+        let name = |t: &str| first_string(&t.encode_utf16().collect::<Vec<u16>>());
+        assert_eq!(name("Some App\0\08\u{18}\u{1}FileVer").as_deref(), Some("Some App"));
+        assert_eq!((name("Other").as_deref(), name("\0x"), name("")), (Some("Other"), None, None));
     }
 }

@@ -179,8 +179,9 @@ is installed only on a click.
 
 - **Light above all.** No background polling beyond the cursor check of the
   closed island and, while screen time is on, one look every five seconds at
-  which window is in front, with one in six also at what runs; no web view, few dependencies. `scripts\measure.ps1` measures;
-  results go into `docs\footprint.md`.
+  which window is in front, with one in six also at what runs; no web view, few
+  dependencies. `scripts\measure.ps1` measures; results go into
+  `docs\footprint.md`.
 - **All data next to the exe**, in `data\`, with limits on its size. Private
   clipboard text is sealed with DPAPI.
 - **Nothing goes online unasked** except the look for updates, which has a
@@ -243,8 +244,11 @@ When trying things in the running app on somebody's PC:
   must be seen says so in `PopupKind::can_wait` and is shown afterwards.
 - A character outside the basic plane (an emoji) comes as two `WM_CHAR`s;
   `app.rs` joins them.
-- Explorer moves dragged files itself and then reports that nothing was done.
-
+- Explorer moves dragged files itself and then reports that nothing was done. It
+  moves to another drive only when the preferred drop effect says so
+  (`clipboard/dragout.rs`).
+- Names in a program's version resource may come with a wrong length; they end at
+  the first zero (`first_string` in `taskmgr/sys.rs`).
 - `WM_CLOSE` to the app's windows is not "quit". `WM_APP_QUIT` is.
 - A running exe can be renamed but not deleted. Updating relies on that;
   `pixelperch.old` is removed at the next start.
@@ -260,6 +264,11 @@ When trying things in the running app on somebody's PC:
   Use `[NullString]::Value`.
 - `Remove-Item -DeleteKey` works only with a literal `Cert:\` path, not through
   the pipeline.
+
+## Where it stands
+
+The owner's list of features is complete as of 1.1.1. They asked for no further
+suggestions: fix what is reported, and build something new only when asked.
 
 ## Not proven yet
 
