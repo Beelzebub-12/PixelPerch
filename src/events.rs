@@ -56,6 +56,8 @@ pub enum AppEvent {
     Weather { place: String, answer: Result<crate::widgets::weather::Report, crate::widgets::weather::Trouble> },
     /// The wait for this run of the timer is over.
     TimerEnded(u64),
+    /// A reminder's time has come.
+    ReminderDue,
     Wallpaper(crate::wallpaper::News),
     /// The colours taken from the desktop's picture are others now.
     WallpaperColours,

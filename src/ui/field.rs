@@ -102,10 +102,19 @@ impl Field {
         let hinting = self.text.is_empty() && !self.active();
         let (text, color) = if hinting { (hint, p.theme.subtext) } else { (self.text.as_str(), p.theme.text) };
         let st = TextStyle { size, color, ..TextStyle::default() };
-        p.text(text, r, &st);
+        let tw = p.text_width(text, &st).ceil();
+        // Too long while typing: its end shows, where the typing is.
+        let over = if self.active() { (tw + 3.0 - r.w).max(0.0) } else { 0.0 };
+        if over > 0.0 {
+            p.push_clip(r);
+            p.text(text, RectF { x: r.x - over, w: tw + 2.0, ..r }, &st);
+            p.pop_clip();
+        } else {
+            p.text(text, r, &st);
+        }
         if self.active() {
             // A drawn caret, centred in the box (a typed "|" sits low).
-            let x = caret_x(r.x, r.w, p.text_width(text, &st));
+            let x = caret_x(r.x, r.w, tw);
             let caret = RectF { x, y: r.y + (r.h - CARET_H) / 2.0, w: 1.5, h: CARET_H };
             let c = p.theme.text;
             p.round_rect(caret, 0.75, c);

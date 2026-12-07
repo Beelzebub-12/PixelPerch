@@ -1,5 +1,6 @@
 //! The bar clock: its text and when to redraw it next.
 
+use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_FORMAT_FLAGS, TIME_NOSECONDS, TIME_NOTIMEMARKER};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::{PCWSTR, w};
@@ -27,6 +28,14 @@ pub fn clock_text() -> (String, String) {
 pub fn clock_text_short() -> (String, String) {
     let year = unsafe { GetLocalTime() }.wYear;
     (time_text(TIME_NOSECONDS | TIME_NOTIMEMARKER), strip_year(&date_text(), year))
+}
+
+/// A time of day (minutes from midnight) in the user's format.
+pub fn time_of(minute: u16) -> String {
+    let t = SYSTEMTIME { wHour: minute / 60 % 24, wMinute: minute % 60, ..Default::default() };
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&t), PCWSTR::null(), Some(&mut buf)) };
+    wide_to_string(&buf, n)
 }
 
 // A null locale name is LOCALE_NAME_USER_DEFAULT.

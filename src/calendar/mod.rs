@@ -2,3 +2,5 @@
 
 pub mod dates;
 pub mod panel;
+pub mod remind;
+pub mod words;

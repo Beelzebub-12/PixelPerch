@@ -134,6 +134,8 @@ pub struct App {
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
     popups: PopupQueue,
+    /// Popups that wait until the island can show them.
+    waiting: Vec<PopupKind>,
     audio: Option<AudioWatch>,
     bluetooth: Option<BluetoothWatch>,
     /// Holds the volume keys so only the notch shows the volume popup.
@@ -197,7 +199,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
     match id {
         PanelId::Music => Box::new(MusicPanel::new(tx.clone())),
         PanelId::Ai => Box::new(crate::ai::panel::AiPanel::default()),
-        PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new()),
+        PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Shelf | PanelId::ScreenTime => Box::new(crate::panels::stub::StubPanel(id)),
         PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
@@ -274,6 +276,7 @@ impl App {
             pressed_in: false,
             half_char: None,
             popups: PopupQueue::default(),
+            waiting: Vec::new(),
             audio: None,
             bluetooth: None,
             volume_keys: None,
@@ -522,6 +525,9 @@ impl App {
     /// Queues a popup and shows it unless the island is open, hidden or paused.
     fn push_popup(&mut self, k: PopupKind) {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
+            if k.can_wait() {
+                self.waiting.push(k);
+            }
             return;
         }
         let dur = self.cfg.current.popups.duration_ms as u64;
@@ -530,6 +536,13 @@ impl App {
         }
         self.popups.push(k, Self::now_ms(), dur);
         self.show_current_popup();
+    }
+
+    /// The island can be seen again, closed: what has waited for that.
+    fn show_waiting(&mut self) {
+        for k in std::mem::take(&mut self.waiting) {
+            self.push_popup(k);
+        }
     }
 
     /// Shows the current popup (growing into popup size if needed) or, when
@@ -803,7 +816,8 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
         }
-        self.popups.clear();
+        // Reminders behind the one showing come once it is closed again.
+        self.waiting.extend(self.popups.clear());
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
         }
@@ -987,6 +1001,7 @@ impl App {
             | AppEvent::Lyrics { .. }
             | AppEvent::Weather { .. }
             | AppEvent::TimerEnded(_)
+            | AppEvent::ReminderDue
             | AppEvent::Wallpaper(_)
             | AppEvent::DailyWallpaper
             | AppEvent::Search(_)
@@ -1182,6 +1197,9 @@ impl App {
             self.pick_first_tab();
             self.expand();
             return;
+        }
+        if !self.waiting.is_empty() {
+            self.show_waiting();
         }
         let follow = self.cfg.current.general.follow == FollowMode::Follow;
         if follow && self.monitor_count > 1 && !inside {

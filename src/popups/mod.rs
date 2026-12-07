@@ -23,6 +23,8 @@ pub enum PopupKind {
     Error(String),
     /// The Widgets tab's timer ran out.
     Timer { minutes: u32 },
+    /// A reminder from the Calendar tab.
+    Reminder { what: String, when: String },
     Notification { app: String, title: String },
     /// Something the Tools tab has done (or couldn't do).
     Note { glyph: char, title: String, detail: String },
@@ -30,6 +32,7 @@ pub enum PopupKind {
 
 const ERROR_MS: u64 = 5000;
 const TIMER_MS: u64 = 8000;
+const REMINDER_MS: u64 = 12_000;
 const LONG_MS: u64 = 3000;
 
 impl PopupKind {
@@ -38,6 +41,7 @@ impl PopupKind {
         match self {
             PopupKind::Error(_) => ERROR_MS,
             PopupKind::Timer { .. } => TIMER_MS,
+            PopupKind::Reminder { .. } => REMINDER_MS,
             PopupKind::Bluetooth { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
         }
@@ -47,7 +51,7 @@ impl PopupKind {
     pub fn size(&self) -> SizeClass {
         match self {
             PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
+            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
                 SizeClass::Popup
             },
         }
@@ -58,8 +62,14 @@ impl PopupKind {
         matches!(self, PopupKind::Volume { .. } | PopupKind::Brightness(_))
     }
 
+    /// Waits until it can be seen, when the island is hidden or open.
+    pub fn can_wait(&self) -> bool {
+        matches!(self, PopupKind::Reminder { .. })
+    }
+
+    /// `other` takes its place; two reminders both show.
     fn same_variant(&self, other: &PopupKind) -> bool {
-        discriminant(self) == discriminant(other)
+        discriminant(self) == discriminant(other) && (!self.can_wait() || self == other)
     }
 }
 
@@ -108,9 +118,10 @@ impl PopupQueue {
         self.showing.as_ref().map(|(_, d)| *d)
     }
 
-    pub fn clear(&mut self) {
+    /// Empties it; those that hadn't shown yet and must be seen come back.
+    pub fn clear(&mut self) -> Vec<PopupKind> {
         self.showing = None;
-        self.waiting.clear();
+        self.waiting.drain(..).map(|(k, _)| k).filter(PopupKind::can_wait).collect()
     }
 }
 
@@ -156,6 +167,7 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         }
         PopupKind::Error(msg) => ('\u{E783}', "Settings error".into(), msg.clone(), None),
         PopupKind::Timer { minutes } => ('\u{E916}', "Time's up".into(), format!("Your {minutes} minute timer"), None),
+        PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
         PopupKind::Notification { app, title } => ('\u{EA8F}', app.clone(), title.clone(), None),
         PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
     };
@@ -245,6 +257,29 @@ mod tests {
         assert_eq!(q.current(200), Some(&PopupKind::Caps(true)));
         assert_eq!(q.current(1600), Some(&PopupKind::Mic(true)));
         assert_eq!(q.current(3200), None);
+    }
+
+    #[test]
+    fn two_reminders_for_the_same_time_both_show() {
+        let r = |what: &str| PopupKind::Reminder { what: what.into(), when: "Today, 18:00".into() };
+        let mut q = PopupQueue::default();
+        q.push(r("a"), 0, 1000);
+        q.push(r("b"), 0, 1000);
+        q.push(r("c"), 0, 1000);
+        assert_eq!(q.current(REMINDER_MS - 1), Some(&r("a")));
+        assert_eq!(q.current(REMINDER_MS + 1), Some(&r("b")));
+        assert_eq!(q.current(2 * REMINDER_MS + 1), Some(&r("c")));
+    }
+
+    #[test]
+    fn opening_the_island_keeps_the_reminders_not_shown_yet() {
+        let r = |what: &str| PopupKind::Reminder { what: what.into(), when: "Today, 18:00".into() };
+        let mut q = PopupQueue::default();
+        q.push(r("seen"), 0, 1000);
+        q.push(PopupKind::Timer { minutes: 5 }, 0, 1000);
+        q.push(r("next"), 0, 1000);
+        assert_eq!(q.clear(), [r("next")]);
+        assert_eq!(q.current(0), None);
     }
 
     #[test]
