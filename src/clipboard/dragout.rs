@@ -83,10 +83,8 @@ fn put(obj: &IDataObject, format: u16, data: &[u8]) -> Result<()> {
     unsafe { obj.SetData(&fmt, &medium, true) }
 }
 
-/// Runs the drag (a modal loop until the drop or Esc). Returns once done,
-/// with what was done of the `allowed`: `None` for Esc, no effect when it was
-/// refused, and also when Windows moves files by itself.
-pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<Option<DROPEFFECT>> {
+/// What the place it is dropped on gets.
+fn data(p: DragPayload, allowed: DROPEFFECT) -> Result<IDataObject> {
     unsafe {
         let obj: IDataObject = SHCreateDataObject(None, None, None)?;
         match p {
@@ -99,6 +97,16 @@ pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<Option<DROPEFFECT>> {
         // Explorer copies to another drive unless it is told.
         let want = if allowed.0 & DROPEFFECT_MOVE.0 != 0 { DROPEFFECT_MOVE } else { DROPEFFECT_COPY };
         put(&obj, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) as u16, &want.0.to_le_bytes())?;
+        Ok(obj)
+    }
+}
+
+/// Runs the drag (a modal loop until the drop or Esc). Returns once done,
+/// with what was done of the `allowed`: `None` for Esc, no effect when it was
+/// refused, and also when Windows moves files by itself.
+pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<Option<DROPEFFECT>> {
+    unsafe {
+        let obj = data(p, allowed)?;
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT(0);
         RUNNING.store(true, Ordering::Relaxed);
@@ -106,5 +114,44 @@ pub fn drag(p: DragPayload, allowed: DROPEFFECT) -> Result<Option<DROPEFFECT>> {
         RUNNING.store(false, Ordering::Relaxed);
         done.ok()?;
         Ok((done == DRAGDROP_S_DROP).then_some(effect))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::POINTL;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::System::Ole::IDropTarget;
+    use windows::Win32::UI::Shell::{BHID_SFUIObject, IShellItem, SHCreateItemFromParsingName};
+    use windows::core::HSTRING;
+
+    /// Live check (run with --ignored, `DROP_TO` = a folder to try): what
+    /// Explorer does with a file of ours, dropped on a folder.
+    #[test]
+    #[ignore]
+    fn live_explorer_copies_or_moves_as_chosen() {
+        let to = std::path::PathBuf::from(std::env::var("DROP_TO").unwrap());
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let folder: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(to.as_path()), None).unwrap();
+            for (allowed, stays) in [(DROPEFFECT_COPY, true), (MOVE, false)] {
+                let file = crate::kept::test_file(if stays { "drag-copy" } else { "drag-move" });
+                std::fs::write(&file, "test").unwrap();
+                let there = to.join(file.file_name().unwrap());
+                let obj = data(DragPayload::Files(&[file.to_string_lossy().into_owned()]), allowed).unwrap();
+                let target: IDropTarget = folder.BindToHandler(None, &BHID_SFUIObject).unwrap();
+                let (at, mut effect) = (POINTL::default(), allowed);
+                target.DragEnter(&obj, MK_LBUTTON, at, &mut effect).unwrap();
+                println!("offered {}, shown {}", allowed.0, effect.0);
+                effect = allowed;
+                target.Drop(&obj, MK_LBUTTON, at, &mut effect).unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                println!("arrived {}, original there {}, effect {}", there.exists(), file.exists(), effect.0);
+                let (arrived, left) = (there.exists(), file.exists());
+                let _ = (std::fs::remove_file(&there), std::fs::remove_file(&file));
+                assert_eq!((arrived, left), (true, stays));
+            }
+        }
     }
 }
