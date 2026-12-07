@@ -82,7 +82,7 @@ fn aumid_of(hwnd: HWND) -> Option<String> {
 /// The process behind a window and its program. A Store app's frame
 /// belongs to ApplicationFrameHost; the app itself runs the frame's
 /// CoreWindow child.
-fn process_of(hwnd: HWND) -> (u32, String) {
+pub fn process_of(hwnd: HWND) -> (u32, String) {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     let exe = exe_path(pid).unwrap_or_default();

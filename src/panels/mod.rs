@@ -1,7 +1,5 @@
 //! Panels shown in the expanded island, and their order from config.
 
-pub mod stub;
-
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 

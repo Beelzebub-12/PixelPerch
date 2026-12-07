@@ -28,6 +28,7 @@ mod popups;
 mod presence;
 mod preview;
 mod render;
+mod screentime;
 mod search;
 mod taskmgr;
 mod tools;
