@@ -17,6 +17,7 @@ pub enum Action {
     Notif(crate::notifications::panel::NotifAction),
     Ctl(crate::controls::panel::CtlAction),
     Cal(crate::calendar::panel::CalAction),
+    Note(crate::notes::panel::NoteAction),
     Widget(crate::widgets::panel::WidgetAction),
     Wall(crate::wallpaper::panel::WallAction),
     Search(crate::search::panel::SearchAction),

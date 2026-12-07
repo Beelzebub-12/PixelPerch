@@ -129,6 +129,10 @@ pub struct App {
     dragging: Option<(RectF, Action)>,
     /// A clipboard card pressed (DIP point): moving 6 DIP starts a drag-out.
     press: Option<(f32, f32, u64)>,
+    /// The active panel follows the pointer until the button is up.
+    pressed_in: bool,
+    /// The first half of a character that comes in two.
+    half_char: Option<u16>,
     popups: PopupQueue,
     audio: Option<AudioWatch>,
     bluetooth: Option<BluetoothWatch>,
@@ -194,7 +198,8 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Music => Box::new(MusicPanel::new(tx.clone())),
         PanelId::Ai => Box::new(crate::ai::panel::AiPanel::default()),
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new()),
-        PanelId::Notes | PanelId::Shelf | PanelId::ScreenTime => Box::new(crate::panels::stub::StubPanel(id)),
+        PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
+        PanelId::Shelf | PanelId::ScreenTime => Box::new(crate::panels::stub::StubPanel(id)),
         PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
         PanelId::Wallpapers => Box::new(crate::wallpaper::panel::WallPanel::new()),
         PanelId::Search => Box::new(crate::search::panel::SearchPanel::new()),
@@ -266,6 +271,8 @@ impl App {
             hits: Vec::new(),
             dragging: None,
             press: None,
+            pressed_in: false,
+            half_char: None,
             popups: PopupQueue::default(),
             audio: None,
             bluetooth: None,
@@ -823,6 +830,7 @@ impl App {
         self.dwell.block_until_leave();
         self.dragging = None;
         self.press = None;
+        self.pressed_in = false;
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
@@ -1154,7 +1162,7 @@ impl App {
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
             return;
         }
-        if self.dragging.is_some() || self.picker.is_some() {
+        if self.dragging.is_some() || self.pressed_in || self.picker.is_some() {
             return;
         }
         let inside = self.hot_zone().contains(pt.x, pt.y);
@@ -1352,6 +1360,13 @@ impl App {
                         self.press = Some((x, y, id));
                     }
                 }
+                if self.dragging.is_none() && self.size == SizeClass::Expanded && self.with_active(|p, ctx| p.on_press(x, y, ctx)) {
+                    unsafe {
+                        SetCapture(self.hwnd());
+                    }
+                    self.pressed_in = true;
+                    self.redraw();
+                }
                 Some(LRESULT(0))
             }
             WM_CLIPBOARDUPDATE => {
@@ -1385,7 +1400,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_CHAR if self.size == SizeClass::Expanded => {
-                let c = char::from_u32(wparam.0 as u32);
+                let c = joined(&mut self.half_char, wparam.0 as u16);
                 if c.is_some_and(|c| self.with_active(|p, ctx| p.on_char(c, ctx))) {
                     self.redraw();
                 }
@@ -1444,6 +1459,10 @@ impl App {
             WM_SYSKEYUP | WM_SYSCHAR if self.size == SizeClass::Expanded => Some(LRESULT(0)),
             WM_MOUSEWHEEL if self.size == SizeClass::Expanded => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                // The wheel tells where on the screen, everything else where in the window.
+                let (sx, sy) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+                let s = self.monitor.scale;
+                self.panels[self.active].on_hover((sx - self.window_rect.left) as f32 / s, (sy - self.window_rect.top) as f32 / s);
                 if self.panels[self.active].on_wheel(delta) {
                     self.redraw();
                 }
@@ -1458,6 +1477,12 @@ impl App {
                         self.panel_action(&a);
                     }
                 }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEMOVE if self.pressed_in => {
+                let (x, y) = self.dip_from_lparam(lparam);
+                self.panels[self.active].on_press_move(x, y);
+                self.redraw();
                 Some(LRESULT(0))
             }
             WM_MOUSEMOVE if self.dragging.is_some() => {
@@ -1523,6 +1548,12 @@ impl App {
                     return Some(LRESULT(0));
                 }
                 self.press = None;
+                if std::mem::take(&mut self.pressed_in) {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    return Some(LRESULT(0));
+                }
                 let x = (lparam.0 & 0xFFFF) as i16 as i32;
                 let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
                 self.on_click(x, y);
@@ -1573,6 +1604,16 @@ impl Drop for App {
             }
         }
     }
+}
+
+/// The character a `WM_CHAR` completes: some (emoji) come as two.
+fn joined(half: &mut Option<u16>, unit: u16) -> Option<char> {
+    let first = half.take();
+    if (0xD800..0xDC00).contains(&unit) {
+        *half = Some(unit);
+        return None;
+    }
+    char::decode_utf16(first.into_iter().chain([unit])).last()?.ok()
 }
 
 fn choose_monitor(cfg: &Config) -> Option<MonitorInfo> {
@@ -1659,6 +1700,17 @@ mod tests {
     fn battery_opens_the_notch_tab_or_windows_quick_settings() {
         assert_eq!(controls_action(true), ControlsAction::Notch);
         assert_eq!(controls_action(false), ControlsAction::WindowsQuickSettings);
+    }
+
+    #[test]
+    fn characters_that_come_in_two_are_put_together() {
+        let mut half = None;
+        assert_eq!(joined(&mut half, u16::from(b'a')), Some('a'));
+        assert_eq!(joined(&mut half, 0xD83D), None);
+        assert_eq!(joined(&mut half, 0xDC4D), Some('👍'));
+        assert_eq!(joined(&mut half, 0xD83D), None);
+        assert_eq!(joined(&mut half, u16::from(b'b')), Some('b'));
+        assert_eq!(joined(&mut half, 0xDC4D), None);
     }
 
     #[test]

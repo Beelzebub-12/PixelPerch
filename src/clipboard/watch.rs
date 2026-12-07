@@ -209,6 +209,18 @@ fn read_open(paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
     got.map(|c| (c, private))
 }
 
+/// The text on the clipboard, for pasting.
+pub fn read_text(hwnd: HWND) -> Option<String> {
+    if !open(hwnd) {
+        return None;
+    }
+    let out = unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32) }.ok().and_then(|_| text());
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    out
+}
+
 /// Reads the clipboard after `WM_CLIPBOARDUPDATE`; `None` when skipped,
 /// empty, or another app keeps it locked.
 /// Returns the content and whether it is private.

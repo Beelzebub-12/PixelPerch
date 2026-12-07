@@ -100,11 +100,11 @@ pub fn link_host(url: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
-fn now_unix_ms() -> i64 {
+pub fn now_unix_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn tick_ms() -> u64 {
+pub fn tick_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 

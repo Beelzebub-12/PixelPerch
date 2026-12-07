@@ -160,6 +160,14 @@ pub trait Panel {
     fn on_key(&mut self, _key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
         false
     }
+    /// The mouse button went down at a point of the island; true: the panel
+    /// wants to know where it goes (`on_press_move`) until it is up.
+    fn on_press(&mut self, _x: f32, _y: f32, _ctx: &mut Ctx) -> bool {
+        false
+    }
+    fn on_press_move(&mut self, _x: f32, _y: f32) {}
+    /// Where the pointer is (before a wheel turn).
+    fn on_hover(&mut self, _x: f32, _y: f32) {}
     /// In use though the pointer is elsewhere: the island stays open.
     fn holds_open(&self) -> bool {
         false

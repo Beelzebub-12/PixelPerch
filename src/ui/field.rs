@@ -10,16 +10,16 @@ use crate::ui::painter::{Painter, TextStyle};
 pub const MAX_TEXT: usize = 64;
 const CARET_H: f32 = 14.0;
 
+/// The keyboard while something in the island is typed into.
 #[derive(Default)]
-pub struct Field {
-    pub text: String,
+pub struct Keyboard {
     active: bool,
     /// The window that had the keyboard before, and the island's own.
     prev: Option<isize>,
     own: isize,
 }
 
-impl Field {
+impl Keyboard {
     pub fn active(&self) -> bool {
         self.active
     }
@@ -64,17 +64,46 @@ impl Field {
         }
     }
 
+}
+
+#[derive(Default)]
+pub struct Field {
+    pub text: String,
+    keys: Keyboard,
+}
+
+impl Field {
+    pub fn active(&self) -> bool {
+        self.keys.active()
+    }
+
+    pub fn focus(&mut self, hwnd: HWND) {
+        self.keys.focus(hwnd);
+    }
+
+    pub fn has_keyboard(&self) -> bool {
+        self.keys.has_keyboard()
+    }
+
+    pub fn let_go(&mut self) {
+        self.keys.let_go();
+    }
+
+    pub fn release(&mut self) {
+        self.keys.release();
+    }
+
     pub fn type_char(&mut self, c: char) {
         self.text = edited(&self.text, c);
     }
 
     /// The text (or `hint` while empty and unused) in `r`, with a caret.
     pub fn draw(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
-        let hinting = self.text.is_empty() && !self.active;
+        let hinting = self.text.is_empty() && !self.active();
         let (text, color) = if hinting { (hint, p.theme.subtext) } else { (self.text.as_str(), p.theme.text) };
         let st = TextStyle { size, color, ..TextStyle::default() };
         p.text(text, r, &st);
-        if self.active {
+        if self.active() {
             // A drawn caret, centred in the box (a typed "|" sits low).
             let x = caret_x(r.x, r.w, p.text_width(text, &st));
             let caret = RectF { x, y: r.y + (r.h - CARET_H) / 2.0, w: 1.5, h: CARET_H };
