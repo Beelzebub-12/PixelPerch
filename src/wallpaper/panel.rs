@@ -30,6 +30,9 @@ const SWITCH: (f32, f32) = (30.0, 17.0);
 /// The chips: height, space beside their words, and between them.
 const CHIP_H: f32 = 22.0;
 const CHIP_PAD: f32 = 8.0;
+/// On a narrow island; the names get smaller only after that.
+const CHIP_PAD_MIN: f32 = 2.5;
+const CHIP_TEXT: f32 = 11.5;
 const CHIP_GAP: f32 = 2.0;
 /// The list is looked up again after this long, and sooner after a failure.
 const FRESH_MS: u64 = 2 * 60 * 60_000;
@@ -130,6 +133,15 @@ fn cards(pictures: &[Picture]) -> Vec<Pick> {
     out
 }
 
+/// The chips' padding and text size, so that `n` of them with `text` of names
+/// in all (at `CHIP_TEXT`) fit into `room`.
+fn chip_fit(text: f32, n: usize, room: f32) -> (f32, f32) {
+    let n = n as f32;
+    let free = room - n * CHIP_GAP;
+    let pad = ((free - text) / (2.0 * n)).clamp(CHIP_PAD_MIN, CHIP_PAD);
+    (pad, CHIP_TEXT * ((free - 2.0 * n * pad) / text).clamp(0.5, 1.0))
+}
+
 /// Where card `i` goes: down a column, then on to the next.
 fn card_rect(i: usize, area: RectF, scroll: f32) -> RectF {
     let h = (area.h - GAP * (ROWS - 1) as f32) / ROWS as f32;
@@ -176,10 +188,14 @@ impl WallPanel {
         let both = RectF { x: words.x, w: r.x + r.w - words.x, ..r };
         hits.push(HitRegion { rect: both, action: Action::Wall(WallAction::ToggleDaily), drag: false });
 
-        let st = TextStyle { size: 11.5, weight: 600, align: Align::Center, ..TextStyle::default() };
+        let st = TextStyle { size: CHIP_TEXT, weight: 600, align: Align::Center, ..TextStyle::default() };
+        // A little more than measured: each width is rounded up below.
+        let names: f32 = SECTIONS.iter().map(|(_, _, name)| p.text_width(name, &st) + 1.0).sum();
+        let (pad, size) = chip_fit(names, SECTIONS.len(), words.x - r.x);
+        let st = TextStyle { size, ..st };
         let mut x = r.x;
         for (section, _, name) in SECTIONS {
-            let w = p.text_width(name, &st).ceil() + 2.0 * CHIP_PAD;
+            let w = p.text_width(name, &st).ceil() + 2.0 * pad;
             let chip = RectF { x, y: r.y + (r.h - CHIP_H) / 2.0, w, h: CHIP_H };
             let here = section == self.section;
             if here {
@@ -520,5 +536,21 @@ mod tests {
             }
             w.draw(p, area, hits);
         });
+    }
+
+    #[test]
+    fn the_sections_stay_clear_of_the_switch_at_any_width() {
+        // The narrowest island in Settings, the usual one, a wide one.
+        for w in [464.0, 504.0, 528.0, 760.0] {
+            let mut hits = Vec::new();
+            crate::ui::painter::shot::take(&format!("wall-head-{w}"), w as u32, 28, |p| {
+                let theme = p.theme.clone();
+                WallPanel::new().draw_head(p, RectF { x: 0.0, y: 0.0, w, h: 28.0 }, &theme, &mut hits);
+            });
+            let daily = hits.iter().find(|h| h.action == Action::Wall(WallAction::ToggleDaily)).unwrap().rect;
+            let sections: Vec<RectF> = hits.iter().filter(|h| matches!(h.action, Action::Wall(WallAction::Section(_)))).map(|h| h.rect).collect();
+            assert_eq!(sections.len(), SECTIONS.len());
+            assert!(sections.iter().all(|r| r.x + r.w <= daily.x), "{w}: {} > {}", sections.last().unwrap().x + sections.last().unwrap().w, daily.x);
+        }
     }
 }

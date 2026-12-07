@@ -507,12 +507,15 @@ pub mod shot {
         keep(name, w, h, Rgba(0, 0, 0, 0), f);
     }
 
-    /// A tab as it is in the open island.
+    /// A tab as it is in the open island (NP_WIDTH: another width than usual).
     pub fn tab(id: PanelId, f: impl FnOnce(&mut Painter, RectF, &mut Vec<HitRegion>)) {
         let order = crate::panels::panel_order(&crate::config::Config::default().panels);
-        clear(&format!("tab-{}", id.config_name()), 560, 260, |p| {
+        let island = crate::config::IslandCfg::default();
+        let shoulders = 2.0 * crate::layout::shoulder_dip(&island, crate::layout::SizeClass::Expanded);
+        let w = std::env::var("NP_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(island.expanded_w) - shoulders;
+        clear(&format!("tab-{}", id.config_name()), w as u32, 260, |p| {
             let mut hits = Vec::new();
-            let full = RectF { x: 0.0, y: 0.0, w: 560.0, h: 260.0 };
+            let full = RectF { x: 0.0, y: 0.0, w, h: 260.0 };
             let area = crate::ui::tabs::draw_tabs(p, full, &order, id, &mut hits);
             f(p, area, &mut hits);
         });

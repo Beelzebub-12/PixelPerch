@@ -200,6 +200,10 @@ tab, `shot::landscape` and `shot::app_icon` stand in for real pictures. This is
 the safest way to check a change, and the README's pictures are made like this.
 Never put real content of anybody's PC into pictures, tests or logs.
 
+Draw a changed tab at the usual width and at the narrowest one (`NP_WIDTH=520`,
+`layout::OPEN_WIDTH_MIN`), and with long values. A hanging island's contents are
+narrower than `expanded_w`: its shoulders take 12 on each side.
+
 When trying things in the running app on somebody's PC:
 
 - Check first that no fullscreen game or call is going on.

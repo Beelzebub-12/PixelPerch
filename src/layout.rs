@@ -84,6 +84,8 @@ const POPUP_SIZE: (f32, f32) = (380.0, 60.0);
 /// The idle island's body, without shoulders.
 const IDLE_WIDTH: f32 = 148.0;
 const IDLE_HEIGHT: f32 = 30.0;
+/// Open and narrower than this, the tabs' contents would overlap.
+pub const OPEN_WIDTH_MIN: f32 = 520.0;
 
 /// Island size in DIPs for a state.
 pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
@@ -95,7 +97,7 @@ pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
             let (w, h) = if size == SizeClass::Level { LEVEL_SIZE } else { POPUP_SIZE };
             ((w + 2.0 * shoulder_dip(cfg, size)).min(cfg.expanded_w), h)
         }
-        SizeClass::Expanded => (cfg.expanded_w, cfg.expanded_h),
+        SizeClass::Expanded => (cfg.expanded_w.max(OPEN_WIDTH_MIN), cfg.expanded_h),
     }
 }
 
@@ -230,5 +232,11 @@ mod tests {
     #[test]
     fn default_shape_is_the_hanging_notch() {
         assert_eq!(IslandCfg::default().shape, Shape::Hanging);
+    }
+
+    #[test]
+    fn the_open_island_is_never_too_narrow_for_its_tabs() {
+        let width = |w| island_size_dip(&IslandCfg { expanded_w: w, ..IslandCfg::default() }, SizeClass::Expanded).0;
+        assert_eq!((width(440.0), width(560.0), width(800.0)), (OPEN_WIDTH_MIN, 560.0, 800.0));
     }
 }

@@ -2,6 +2,7 @@
 //! key. Pure data plus the small maths the window needs.
 
 use crate::config::{Backdrop, BarApps, BarEdge, BarHide, BarMonitors, BarShape, Config, Dodge, FollowMode, Idle, Shape, SortBy};
+use crate::layout::OPEN_WIDTH_MIN;
 use crate::window::hotkeys::Hotkey;
 
 /// Every panel, in the order tabs appear when switched back on.
@@ -133,7 +134,7 @@ pub fn pages() -> Vec<Page> {
                 ),
                 row("Closed width", "", slider("island", "collapsed_w", 140.0, 320.0, 2.0, "", |c| c.island.collapsed_w)),
                 row("Closed height", "", slider("island", "collapsed_h", 26.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
-                row("Open width", "", slider("island", "expanded_w", 440.0, 800.0, 10.0, "", |c| c.island.expanded_w)),
+                row("Open width", "", slider("island", "expanded_w", OPEN_WIDTH_MIN, 800.0, 10.0, "", |c| c.island.expanded_w)),
                 row("Open height", "", slider("island", "expanded_h", 200.0, 400.0, 10.0, "", |c| c.island.expanded_h)),
                 row("Closed corners", "", slider("island", "radius_collapsed", 4.0, 22.0, 1.0, "", |c| c.island.radius_collapsed)),
                 row("Open corners", "", slider("island", "radius_expanded", 12.0, 40.0, 1.0, "", |c| c.island.radius_expanded)),

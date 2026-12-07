@@ -43,6 +43,7 @@ const C_DISK: Rgba = Rgba(0xFF, 0xB8, 0x4D, 0xFF);
 const C_NET: Rgba = Rgba(0x4D, 0xA6, 0xFF, 0xFF);
 const C_HOT: Rgba = Rgba(0xFF, 0xB8, 0x4D, 0xFF);
 const C_DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
+const TILE_VALUE: f32 = 12.0;
 const GLYPH_CLOSE: char = '\u{E711}';
 const GLYPH_OPEN: char = '\u{E8A7}';
 const GLYPH_APP: char = '\u{ECAA}';
@@ -201,14 +202,21 @@ fn faint(c: Rgba, a: u8) -> Rgba {
     Rgba(c.0, c.1, c.2, a)
 }
 
+/// The text size for a value `w` wide at `TILE_VALUE`, to fit into `room`.
+fn value_size(w: f32, room: f32) -> f32 {
+    if w <= room { TILE_VALUE } else { TILE_VALUE * room / w }
+}
+
 fn draw_tile(p: &mut Painter, r: RectF, t: &Tile) {
     let theme = p.theme.clone();
     p.round_rect(r, 10.0, faint(theme.text, 0x12));
     let line = RectF { x: r.x + 9.0, y: r.y + 4.0, w: r.w - 18.0, h: 16.0 };
     let label = TextStyle { size: 10.0, weight: 600, color: theme.subtext, ..TextStyle::default() };
     p.text(t.label, line, &label);
-    let value = TextStyle { size: 12.0, weight: 600, color: theme.text, align: Align::Right, ..TextStyle::default() };
-    p.text(&t.value, line, &value);
+    let value = TextStyle { size: TILE_VALUE, weight: 600, color: theme.text, align: Align::Right, ..TextStyle::default() };
+    let room = line.w - p.text_width(t.label, &label) - 5.0;
+    let size = value_size(p.text_width(&t.value, &value), room);
+    p.text(&t.value, line, &TextStyle { size, ..value });
     let spark = RectF { x: r.x + 7.0, y: r.y + 24.0, w: r.w - 14.0, h: r.h - 29.0 };
     p.area_chart(&t.points, HISTORY, spark, t.color);
 }
@@ -403,6 +411,13 @@ mod tests {
         assert_eq!(fmt_rate(0), "0 KB/s");
         assert_eq!(fmt_rate(500 * 1024), "500 KB/s");
         assert_eq!(fmt_rate(12 * MIB + MIB / 2), "12.5 MB/s");
+    }
+
+    #[test]
+    fn a_long_value_gets_smaller_instead_of_running_into_its_label() {
+        assert_eq!(value_size(40.0, 50.0), TILE_VALUE);
+        assert_eq!(value_size(60.0, 50.0), TILE_VALUE * 50.0 / 60.0);
+        assert_eq!(value_size(0.0, 50.0), TILE_VALUE);
     }
 
     #[test]
