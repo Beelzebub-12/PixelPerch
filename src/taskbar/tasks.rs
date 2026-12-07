@@ -179,6 +179,14 @@ impl TaskList {
         self.windows.iter().map(|w| w.hwnd)
     }
 
+    /// Compared with the windows that have a button by now: those to add, and
+    /// those to take away.
+    pub fn differences(&self, now: &[isize]) -> (Vec<isize>, Vec<isize>) {
+        let come = now.iter().copied().filter(|h| self.window(*h).is_none()).collect();
+        let gone = self.handles().filter(|h| !now.contains(h)).collect();
+        (come, gone)
+    }
+
     pub fn window(&self, hwnd: isize) -> Option<&TaskWindow> {
         self.windows.iter().find(|w| w.hwnd == hwnd)
     }
@@ -410,6 +418,15 @@ mod tests {
         assert!(t.upsert(w(1, "C:\\b.exe", None)));
         assert_eq!(t.groups().len(), 1);
         assert_eq!(t.groups()[0].key, "c:\\b.exe");
+    }
+
+    #[test]
+    fn a_second_look_finds_what_was_never_reported() {
+        let mut t = TaskList::new();
+        t.upsert(w(1, r"C:\a.exe", None));
+        t.upsert(w(2, r"C:\b.exe", None));
+        assert_eq!(t.differences(&[2, 1]), (vec![], vec![]));
+        assert_eq!(t.differences(&[3, 2]), (vec![3], vec![1]));
     }
 
     #[test]

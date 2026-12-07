@@ -16,8 +16,8 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
-    GetWindowThreadProcessId, HICON, HWND_TOPMOST, InSendMessage, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos, TranslateMessage,
+    GetPropW, GetWindowThreadProcessId, HICON, HWND_TOPMOST, InSendMessage, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RemovePropW,
+    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetPropW, SetWindowPos, TranslateMessage,
     WINDOW_EX_STYLE, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_USER, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
 };
@@ -168,6 +168,7 @@ impl TrayHost {
 
     /// Puts ours back in front if Windows' taskbar came above it.
     pub fn ensure_first(&self) {
+        link_band(self.hwnd());
         let first = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();
         if first != Some(self.hwnd()) {
             bring_to_front(self.hwnd());
@@ -203,6 +204,25 @@ fn bring_to_front(hwnd: HWND) {
     }
 }
 
+/// Where Windows looks for the part of the taskbar that holds the buttons.
+const BAND: PCWSTR = w!("TaskbandHWND");
+
+/// Apps take their windows off the taskbar and put them back through the
+/// first `Shell_TrayWnd`. Ours leads them on to Windows' taskbar: without it
+/// every such call fails, and a window once taken off never comes back.
+fn link_band(hwnd: HWND) {
+    let Some(theirs) = explorer::explorer_main_tray() else { return };
+    unsafe {
+        let band = GetPropW(theirs, BAND);
+        if !band.is_invalid()
+            && GetPropW(hwnd, BAND) != band
+            && let Err(e) = SetPropW(hwnd, BAND, Some(band))
+        {
+            log::debug(&format!("tray: the taskbar's buttons can't be linked: {e}"));
+        }
+    }
+}
+
 fn adopt_missing(shared: &Shared) {
     let Some(explorer) = explorer::explorer_main_tray() else { return };
     // Not under the lock: Explorer may be slow, and apps may be adding.
@@ -225,6 +245,7 @@ fn run(shared: Arc<Shared>, ready: mpsc::Sender<Result<isize, String>>) {
             return;
         }
     };
+    link_band(hwnd);
     bring_to_front(hwnd);
     let _ = ready.send(Ok(hwnd.0 as isize));
     let mut msg = MSG::default();
@@ -290,7 +311,10 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             LRESULT(0)
         }
         WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
+            unsafe {
+                let _ = RemovePropW(hwnd, BAND);
+                PostQuitMessage(0);
+            }
             LRESULT(0)
         }
         // Explorer's own messages. Registered ones are broadcasts, which

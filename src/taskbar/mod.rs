@@ -76,6 +76,9 @@ const TIMER_FADE: usize = 2;
 const TIMER_EXPLORER: usize = 5;
 /// The next frame of the icons growing or shrinking.
 const TIMER_LENS: usize = 7;
+/// A second look at the windows; see `look_again`.
+const TIMER_LOOK: usize = 8;
+const LOOK_MS: u32 = 500;
 const EXPLORER_MS: u32 = 500;
 const EXPLORER_LOOKS: u32 = 20;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -797,7 +800,11 @@ impl Host {
 
     fn on_shell(&mut self, code: usize, lp: isize) {
         match tasks::shell_event(code, lp) {
-            Some(ShellEvent::Created(w) | ShellEvent::Redraw(w)) => self.on_window(w),
+            Some(ShellEvent::Created(w)) => {
+                self.on_window(w);
+                self.look_again();
+            }
+            Some(ShellEvent::Redraw(w)) => self.on_window(w),
             Some(ShellEvent::Destroyed(w)) => self.update_tasks(|t| t.remove(w)),
             // Our own dock, menus and flyouts coming forward change nothing.
             Some(ShellEvent::Activated(Some(h))) if self.is_ours(h) => {}
@@ -811,6 +818,7 @@ impl Host {
                 self.update_tasks(|t| t.set_active(w));
                 self.saw_active();
                 self.redraw_all();
+                self.look_again();
             }
             Some(ShellEvent::Flash(w)) => self.update_tasks(|t| t.flash(w)),
             None => {}
@@ -824,6 +832,26 @@ impl Host {
             Some(tw) => t.upsert(tw),
             None => t.remove(w),
         });
+    }
+
+    /// Some apps (Discord, when opened from the tray) show a window first and
+    /// ask for its button a moment later, which nobody is told about.
+    fn look_again(&self) {
+        if let Some(b) = self.bars.first() {
+            unsafe {
+                SetTimer(Some(b.hwnd), TIMER_LOOK, LOOK_MS, None);
+            }
+        }
+    }
+
+    fn on_look_timer(&mut self, hwnd: HWND) {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER_LOOK);
+        }
+        let (come, gone) = self.tasks.differences(&winwatch::task_handles());
+        for w in come.into_iter().chain(gone) {
+            self.on_window(w);
+        }
     }
 
     /// The window follows a dock that finished shrinking.
@@ -879,6 +907,7 @@ impl Host {
             WM_CAPTURECHANGED => {
                 self.end_press();
             }
+            WM_TIMER if wp.0 == TIMER_LOOK => self.on_look_timer(hwnd),
             WM_TIMER if wp.0 == TIMER_EXPLORER => self.on_explorer_timer(hwnd),
             WM_TIMER if wp.0 == tuck::TIMER_EDGE => self.on_edge_timer(i),
             WM_TIMER if wp.0 == tuck::TIMER_AWAY => self.on_away_timer(i),

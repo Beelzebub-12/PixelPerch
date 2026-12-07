@@ -143,6 +143,23 @@ pub fn enum_tasks() -> Vec<TaskWindow> {
     out
 }
 
+/// The windows that have a button right now: cheaper than `enum_tasks`.
+pub fn task_handles() -> Vec<isize> {
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: lp is the &mut Vec passed below, alive for the call.
+        let out = unsafe { &mut *(lp.0 as *mut Vec<isize>) };
+        if counts_as_task(&facts(hwnd)) {
+            out.push(hwnd.0 as isize);
+        }
+        BOOL(1)
+    }
+    let mut out: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut Vec<isize> as isize));
+    }
+    out
+}
+
 /// Brings a window forward, restoring it if minimised. The dock just took
 /// the user's click, so Windows lets us set the foreground.
 pub fn activate(h: isize) {
