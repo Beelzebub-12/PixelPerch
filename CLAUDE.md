@@ -301,17 +301,20 @@ When trying things in the running app on somebody's PC:
   Use `[NullString]::Value`.
 - `Remove-Item -DeleteKey` works only with a literal `Cert:\` path, not through
   the pipeline.
+- **Windows answers late in Quick Controls.** It says yes to a radio before it
+  has switched it, needs seconds for the Bluetooth list right after, and lets the
+  first Wi-Fi list wait until the user answered its question about location. So
+  lists are read on threads of their own, a switch is waited for (`until`), and
+  the panel skips states from before its last click (`is_old`).
 
 ## Where it stands
 
-The owner's list of features is complete as of 1.1.2. They asked for no further
+The owner's list of features is complete as of 1.1.3. They asked for no further
 suggestions: fix what is reported, and build something new only when asked.
 
 ## Not proven yet
 
-- The Quick Controls tiles in an installed Store copy, and its update through
-  the Store. Proven there: starting, files, sign-in, notifications, restarting,
-  the dock, and Windows' taskbar after an uninstall with the dock on.
+- An update of the Store's copy through the Store.
 - Two screens with different scales have only been tested as logic.
 - Converting while the user's own Office is open, and icons of administrator
   programs that identify themselves only by GUID.

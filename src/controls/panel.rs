@@ -205,6 +205,7 @@ fn detail_link(kind: DetailKind) -> (&'static str, &'static str) {
 /// What the page says when it has no rows.
 fn detail_empty(kind: DetailKind, st: &ControlsState) -> &'static str {
     match kind {
+        DetailKind::Wifi if !st.list_ready => "Looking… Windows may ask for your location first",
         _ if !st.list_ready => "Looking…",
         DetailKind::Wifi if st.wifi == Some(false) => "Wi-Fi is off",
         DetailKind::Wifi => "No networks found",
@@ -953,6 +954,9 @@ impl Panel for ControlsPanel {
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
         match e {
             AppEvent::Controls(s) => {
+                if self.service.as_ref().is_some_and(|v| v.is_old(s)) {
+                    return false;
+                }
                 self.pending = None;
                 self.state = Some(merged(s.clone(), self.dragging));
                 true

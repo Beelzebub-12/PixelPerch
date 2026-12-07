@@ -2,6 +2,8 @@
 //! blob and applies a change when a newer blob is written. The format is
 //! undocumented, so anything that doesn't match it is left alone.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 const KEY: windows::core::PCWSTR = windows::core::w!(
     r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate"
 );
@@ -60,8 +62,25 @@ pub fn blob(on: bool, unix_secs: u64, filetime: u64) -> Vec<u8> {
     b
 }
 
+/// The second a state blob was written in.
+fn stamp(data: &[u8]) -> Option<u64> {
+    let bytes = data.get(HEAD.len()..HEAD.len() + 5)?;
+    Some(bytes.iter().enumerate().fold(0, |v, (i, b)| v | u64::from(b & 0x7F) << (7 * i)))
+}
+
+/// How long to wait so that a change made `now` is in a later second than the
+/// `last` one: Windows takes only newer ones, and counts in seconds. A `last`
+/// from the future (the clock was set back) isn't waited for.
+fn pause(now: Duration, last: u64) -> Duration {
+    if now.as_secs() == last { Duration::from_secs(last + 1) - now } else { Duration::ZERO }
+}
+
 /// The current state; None when the value is missing or unfamiliar.
 pub fn read() -> Option<bool> {
+    is_on(&stored()?)
+}
+
+fn stored() -> Option<Vec<u8>> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
     let mut buf = vec![0u8; 256];
     let mut len = buf.len() as u32;
@@ -72,16 +91,20 @@ pub fn read() -> Option<bool> {
         return None;
     }
     buf.truncate(len as usize);
-    is_on(&buf)
+    Some(buf)
 }
 
 /// Turns night light on or off. Refuses when the stored value isn't one
 /// this code understands, so an unknown format is never overwritten.
 pub fn set(on: bool) -> Result<(), String> {
-    if read().is_none() {
+    let Some(old) = stored().filter(|b| is_on(b).is_some()) else {
         return Err("Night light can't be changed on this Windows build".into());
+    };
+    let unix = || SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string());
+    if let Some(last) = stamp(&old) {
+        std::thread::sleep(pause(unix()?, last));
     }
-    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+    let unix = unix()?;
     // FILETIME: 100 ns ticks since 1601.
     let filetime = unix.as_nanos() as u64 / 100 + 116_444_736_000_000_000;
     let data = blob(on, unix.as_secs(), filetime);
@@ -103,6 +126,17 @@ mod tests {
         assert_eq!(leb128(1_752_830_477), [0x8D, 0xA4, 0xE8, 0xC3, 0x06]);
         assert_eq!(leb128(5), [0x05]);
         assert_eq!(leb128(300), [0xAC, 0x02]);
+    }
+
+    #[test]
+    fn two_changes_are_never_in_the_same_second() {
+        let ts = 1_752_830_477;
+        assert_eq!(stamp(&blob(true, ts, 1)), Some(ts));
+        assert_eq!(stamp(&[1, 2, 3]), None);
+        let at = |ms| Duration::from_secs(ts) + Duration::from_millis(ms);
+        assert_eq!(pause(at(300), ts), Duration::from_millis(700));
+        assert_eq!(pause(at(1000), ts), Duration::ZERO);
+        assert_eq!(pause(at(0), ts + 60), Duration::ZERO);
     }
 
     #[test]

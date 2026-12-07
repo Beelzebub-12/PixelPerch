@@ -46,7 +46,10 @@ impl Radios {
             return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED));
         }
         if let Some(r) = self.find(k)? {
-            r.SetStateAsync(if on { RadioState::On } else { RadioState::Off })?.join()?;
+            let said = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off })?.join()?;
+            if said != RadioAccessStatus::Allowed {
+                return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED));
+            }
         }
         Ok(())
     }

@@ -2,8 +2,11 @@
 //! tens of milliseconds) and reports the state back as `AppEvent::Controls`.
 //! It only exists while the Quick Controls tab is open.
 
+use std::cell::Cell;
+use std::mem::discriminant;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
@@ -85,19 +88,30 @@ pub struct ControlsState {
     pub cast_targets: Vec<String>,
     /// The open list has been read at least once.
     pub list_ready: bool,
+    /// How many of the panel's actions this already shows.
+    pub answered: u64,
     /// Set when the last action could not be done.
     pub error: Option<String>,
 }
 
-/// Drops all but the newest of each slider value, so a fast drag applies
-/// only the latest position.
+/// Drops all but the newest value of each slider and switch, so a fast drag
+/// applies only the latest position, and fast clicks only the last one.
 pub fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
-    let mut out: Vec<ControlAction> = Vec::new();
+    use ControlAction as A;
+    let mut out: Vec<A> = Vec::new();
     for a in actions {
-        let same = |b: &ControlAction| {
-            matches!((&a, b), (ControlAction::Volume(_), ControlAction::Volume(_)) | (ControlAction::Brightness(_), ControlAction::Brightness(_)))
-        };
-        out.retain(|b| !same(b));
+        let same = |b: &A| discriminant(&a) == discriminant(b);
+        let switch = matches!(
+            a,
+            A::SpeakerMute(_) | A::MicMute(_) | A::Wifi(_) | A::Bluetooth(_) | A::Airplane(_) | A::NightLight(_)
+                | A::Hotspot(_) | A::Nearby(_) | A::EnergySaver(_) | A::LiveCaptions(_)
+        );
+        if matches!(a, A::Volume(_) | A::Brightness(_)) {
+            out.retain(|b| !same(b));
+        } else if switch && out.last().is_some_and(same) {
+            // Only neighbours: Wi-Fi before airplane mode isn't Wi-Fi after it.
+            out.pop();
+        }
         out.push(a);
     }
     out
@@ -106,11 +120,19 @@ pub fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
 /// While the tab is open, state is re-read this often so changes made
 /// elsewhere (the keyboard, Windows quick settings) show up.
 const REFRESH_MS: u64 = 2000;
+/// While Windows is still busy with a list.
+const WAITING_MS: u64 = 250;
+/// Windows usually has a list at once.
+const LIST_MS: u64 = 100;
+/// How long Windows may take to switch something, and how often to look.
+const SWITCH_MS: u64 = 3000;
+const LOOK_MS: u64 = 100;
 /// An open Wi-Fi list rescans this often (a scan takes a few seconds).
 const RESCAN_SECS: u64 = 10;
 
 pub struct Service {
     cmd: Sender<ControlAction>,
+    sent: Cell<u64>,
 }
 
 impl Service {
@@ -125,11 +147,18 @@ impl Service {
         if let Err(e) = spawned {
             log::debug(&format!("controls thread failed to start: {e}"));
         }
-        Service { cmd }
+        Service { cmd, sent: Cell::new(0) }
     }
 
     pub fn act(&self, a: ControlAction) {
-        let _ = self.cmd.send(a);
+        if self.cmd.send(a).is_ok() {
+            self.sent.set(self.sent.get() + 1);
+        }
+    }
+
+    /// `s` is from before the last click: a newer one is on its way.
+    pub fn is_old(&self, s: &ControlsState) -> bool {
+        s.answered < self.sent.get()
     }
 }
 
@@ -140,8 +169,10 @@ struct Devices {
     procs: ProcReader,
     brightness: Option<f32>,
     detail: Option<DetailKind>,
-    wifi: Option<Wifi>,
-    last_scan: Option<std::time::Instant>,
+    wifi: Option<Arc<Wifi>>,
+    /// The list Windows was asked for.
+    asked: Option<(DetailKind, Receiver<List>)>,
+    last_scan: Option<Instant>,
     networks: Vec<WifiNet>,
     bt: Vec<BtDevice>,
     access: AccessState,
@@ -153,56 +184,90 @@ struct Devices {
 }
 
 impl Devices {
-    fn wifi(&mut self) -> Option<&Wifi> {
+    fn wifi(&mut self) -> Option<&Arc<Wifi>> {
         if self.wifi.is_none() {
-            self.wifi = Wifi::open();
+            self.wifi = Wifi::open().map(Arc::new);
         }
         self.wifi.as_ref()
     }
 
-    /// Re-reads the open list; `force` rescans Wi-Fi now.
+    /// Re-reads the open page; `force` rescans Wi-Fi now.
     fn refresh_list(&mut self, force: bool) {
         match self.detail {
-            Some(DetailKind::Wifi) => {
-                let due = force || self.last_scan.is_none_or(|t| t.elapsed().as_secs() >= RESCAN_SECS);
-                if due {
-                    self.last_scan = Some(std::time::Instant::now());
-                    if let Some(w) = self.wifi() {
+            Some(DetailKind::Accessibility) => self.access = access::read(&mut self.procs),
+            Some(DetailKind::Project) => self.project = project::current(),
+            Some(kind) => {
+                if let Some(list) = self.ask(kind, force) {
+                    self.take(list);
+                    self.list_ready = true;
+                }
+                return;
+            }
+            None => return,
+        }
+        self.list_ready = true;
+    }
+
+    /// Asks Windows for a page's list on a thread of its own: that can take
+    /// long, and for Wi-Fi Windows may first ask the user for permission. The
+    /// switches don't wait for it. None: not there yet.
+    fn ask(&mut self, kind: DetailKind, force: bool) -> Option<List> {
+        if self.asked.as_ref().is_none_or(|(k, _)| *k != kind) {
+            let job = self.reader(kind, force)?;
+            let (tx, rx) = channel();
+            crate::net::spawn("controls-list", move || {
+                let at = Instant::now();
+                let _ = tx.send(job());
+                log::debug(&format!("{kind:?} list took {} ms", at.elapsed().as_millis()));
+            });
+            self.asked = Some((kind, rx));
+        }
+        let got = self.asked.as_ref()?.1.recv_timeout(Duration::from_millis(LIST_MS));
+        if matches!(got, Err(RecvTimeoutError::Timeout)) {
+            return None;
+        }
+        self.asked = None;
+        got.ok()
+    }
+
+    fn reader(&mut self, kind: DetailKind, force: bool) -> Option<Box<dyn FnOnce() -> List + Send>> {
+        match kind {
+            DetailKind::Wifi => {
+                let Some(w) = self.wifi().cloned() else { return Some(Box::new(|| List::Wifi(Ok(Vec::new())))) };
+                let scan = force || self.last_scan.is_none_or(|t| t.elapsed().as_secs() >= RESCAN_SECS);
+                if scan {
+                    self.last_scan = Some(Instant::now());
+                }
+                Some(Box::new(move || {
+                    if scan {
                         w.scan();
                     }
-                }
-                match self.wifi().map(Wifi::networks) {
-                    Some(Ok(n)) => {
-                        self.networks = n;
-                        self.list_error = None;
-                    }
-                    Some(Err(e)) => {
-                        self.networks.clear();
-                        self.list_error = Some(e);
-                    }
-                    None => self.networks.clear(),
-                }
-                self.list_ready = true;
+                    List::Wifi(w.networks())
+                }))
             }
-            Some(DetailKind::Bluetooth) => {
-                self.bt = bluetooth::devices();
-                self.list_ready = true;
-            }
-            Some(DetailKind::Accessibility) => {
-                self.access = access::read(&mut self.procs);
-                self.list_ready = true;
-            }
-            Some(DetailKind::Project) => {
-                self.project = project::current();
-                self.list_ready = true;
-            }
-            Some(DetailKind::Cast) => {
-                self.cast = network::cast_targets();
-                self.list_ready = true;
-            }
-            None => {}
+            DetailKind::Bluetooth => Some(Box::new(|| List::Bluetooth(bluetooth::devices()))),
+            DetailKind::Cast => Some(Box::new(|| List::Cast(network::cast_targets()))),
+            DetailKind::Accessibility | DetailKind::Project => None,
         }
     }
+
+    fn take(&mut self, list: List) {
+        match list {
+            List::Wifi(got) => {
+                self.list_error = got.as_ref().err().cloned();
+                self.networks = got.unwrap_or_default();
+            }
+            List::Bluetooth(l) => self.bt = l,
+            List::Cast(l) => self.cast = l,
+        }
+    }
+}
+
+/// What a page shows, as Windows gave it.
+enum List {
+    Wifi(Result<Vec<WifiNet>, String>),
+    Bluetooth(Vec<BtDevice>),
+    Cast(Vec<String>),
 }
 
 /// Runs until the panel drops its `Service` (the channel disconnects).
@@ -215,6 +280,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         brightness: None,
         detail: None,
         wifi: None,
+        asked: None,
         last_scan: None,
         networks: Vec::new(),
         bt: Vec::new(),
@@ -225,16 +291,18 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         list_error: None,
     };
     d.brightness = d.display.brightness();
-    let mut last = read(&mut d, None);
+    let mut answered = 0;
+    let mut last = read(&mut d, answered, None);
     tx.send(AppEvent::Controls(last.clone()));
     loop {
-        let first = match rx.recv_timeout(Duration::from_millis(REFRESH_MS)) {
+        let wait = if d.asked.is_some() { WAITING_MS } else { REFRESH_MS };
+        let first = match rx.recv_timeout(Duration::from_millis(wait)) {
             Ok(a) => a,
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
                 d.brightness = d.display.brightness().or(d.brightness);
                 d.refresh_list(false);
-                let now = read(&mut d, None);
+                let now = read(&mut d, answered, None);
                 if now != last {
                     tx.send(AppEvent::Controls(now.clone()));
                     last = now;
@@ -244,6 +312,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         };
         let mut batch = vec![first];
         batch.extend(rx.try_iter());
+        answered += batch.len() as u64;
         let mut error = None;
         for a in coalesce(batch) {
             if let Err(e) = apply(&mut d, &a) {
@@ -251,7 +320,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
                 error = Some(e);
             }
         }
-        last = read(&mut d, error);
+        last = read(&mut d, answered, error);
         tx.send(AppEvent::Controls(last.clone()));
     }
 }
@@ -275,9 +344,12 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
                 Err("Brightness can't be changed on this screen".into())
             }
         }
-        ControlAction::Wifi(on) => win(d.radios.set(Kind::Wifi, *on)),
-        ControlAction::Bluetooth(on) => win(d.radios.set(Kind::Bluetooth, *on)),
-        ControlAction::Airplane(on) => win(radios::set_airplane(*on)),
+        ControlAction::Wifi(on) => set_radio(&d.radios, Kind::Wifi, *on),
+        ControlAction::Bluetooth(on) => set_radio(&d.radios, Kind::Bluetooth, *on),
+        ControlAction::Airplane(on) => {
+            win(radios::set_airplane(*on))?;
+            until("Airplane mode", *on, radios::airplane)
+        }
         ControlAction::NightLight(on) => nightlight::set(*on),
         ControlAction::Hotspot(on) => network::set_hotspot(*on),
         ControlAction::Nearby(on) => system::set_nearby(*on),
@@ -296,6 +368,7 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
         }
         ControlAction::Detail(kind) => {
             d.detail = *kind;
+            d.asked = None;
             d.list_error = None;
             d.networks.clear();
             d.bt.clear();
@@ -305,6 +378,7 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
             Ok(())
         }
         ControlAction::Rescan => {
+            d.asked = None;
             d.refresh_list(true);
             Ok(())
         }
@@ -345,17 +419,36 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
 
 fn set_energy_saver(on: bool) -> Result<(), String> {
     system::set_energy_saver(on)?;
-    // Windows applies it a moment later.
-    for _ in 0..10 {
-        if system::energy_saver() == Some(on) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    Err(if on { "Windows didn't turn Energy saver on" } else { "Windows kept Energy saver on" }.into())
+    until("Energy saver", on, system::energy_saver)
 }
 
-fn read(d: &mut Devices, error: Option<String>) -> ControlsState {
+fn set_radio(r: &Radios, k: Kind, on: bool) -> Result<(), String> {
+    let at = Instant::now();
+    r.set(k, on).map_err(|e| e.message().to_string())?;
+    log::debug(&format!("{k:?} {on}: Windows took it after {} ms", at.elapsed().as_millis()));
+    let (name, state): (_, fn((Option<bool>, Option<bool>)) -> Option<bool>) = match k {
+        Kind::Wifi => ("Wi-Fi", |s| s.0),
+        Kind::Bluetooth => ("Bluetooth", |s| s.1),
+    };
+    let done = until(name, on, || state(r.states()));
+    log::debug(&format!("{k:?} {on}: {done:?} after {} ms", at.elapsed().as_millis()));
+    done
+}
+
+/// Windows says yes first and switches a moment later. Asked too early, it
+/// still names the old state, and the switch would jump back.
+fn until(name: &str, on: bool, state: impl Fn() -> Option<bool>) -> Result<(), String> {
+    let end = Instant::now() + Duration::from_millis(SWITCH_MS);
+    while state() != Some(on) {
+        if Instant::now() >= end {
+            return Err(if on { format!("Windows didn't turn {name} on") } else { format!("Windows kept {name} on") });
+        }
+        std::thread::sleep(Duration::from_millis(LOOK_MS));
+    }
+    Ok(())
+}
+
+fn read(d: &mut Devices, answered: u64, error: Option<String>) -> ControlsState {
     let (wifi, bluetooth) = d.radios.states();
     ControlsState {
         volume: d.audio.as_ref().and_then(|a| a.volume()),
@@ -378,6 +471,7 @@ fn read(d: &mut Devices, error: Option<String>) -> ControlsState {
         project: d.project,
         cast_targets: d.cast.clone(),
         list_ready: d.list_ready,
+        answered,
         error: error.or_else(|| d.list_error.clone()),
     }
 }
@@ -396,5 +490,38 @@ mod tests {
             ControlAction::Brightness(0.9),
         ]);
         assert_eq!(got, [ControlAction::MicMute(true), ControlAction::Volume(0.4), ControlAction::Brightness(0.9)]);
+    }
+
+    #[test]
+    fn fast_clicks_apply_only_the_last_one_but_every_shortcut_is_pressed() {
+        use ControlAction as A;
+        let got = coalesce(vec![A::Wifi(true), A::Airplane(true), A::Wifi(true), A::Wifi(false), A::Wifi(true)]);
+        assert_eq!(got, [A::Wifi(true), A::Airplane(true), A::Wifi(true)]);
+        // Narrator's shortcut turns it over, whatever it was.
+        let twice = vec![A::Access(AccessItem::Narrator, true), A::Access(AccessItem::Narrator, false)];
+        assert_eq!(coalesce(twice.clone()), twice);
+    }
+
+    #[test]
+    fn a_state_from_before_the_last_click_is_old() {
+        let (cmd, _rx) = channel();
+        let s = Service { cmd, sent: Cell::new(0) };
+        let state = |answered| ControlsState { answered, ..Default::default() };
+        assert!(!s.is_old(&state(0)));
+        s.act(ControlAction::NightLight(true));
+        s.act(ControlAction::NightLight(false));
+        assert!(s.is_old(&state(1)));
+        assert!(!s.is_old(&state(2)));
+    }
+
+    #[test]
+    fn a_switch_is_waited_for() {
+        let asked = Cell::new(0);
+        let slow = || {
+            asked.set(asked.get() + 1);
+            Some(asked.get() < 3)
+        };
+        assert_eq!(until("Bluetooth", false, slow), Ok(()));
+        assert_eq!(asked.get(), 3);
     }
 }

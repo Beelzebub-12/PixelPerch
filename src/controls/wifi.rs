@@ -1,6 +1,6 @@
 //! The Wi-Fi network list shown inside the island, through Windows' native
-//! Wi-Fi API (it needs no consent prompt, so it never blocks): scan, join a
-//! network Windows has a saved profile for, disconnect.
+//! Wi-Fi API: scan, join a network Windows has a saved profile for, disconnect.
+//! The first list may wait for the user: Windows asks them for permission.
 
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE};
 use windows::Win32::NetworkManagement::WiFi::{
@@ -92,6 +92,11 @@ pub struct Wifi {
     handle: HANDLE,
     iface: GUID,
 }
+
+// SAFETY: the handle stands for a connection to Windows' Wi-Fi service, whose
+// functions may be called from any thread; nothing else in here changes.
+unsafe impl Send for Wifi {}
+unsafe impl Sync for Wifi {}
 
 impl Drop for Wifi {
     fn drop(&mut self) {
