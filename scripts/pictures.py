@@ -71,9 +71,9 @@ def put(img, drawn, shape, at):
     img.paste(drawn, (at[0] + (shape.width - drawn.width) // 2, at[1] + (shape.height - drawn.height) // 2), drawn)
 
 
-def drawings():
+def drawings(*tests):
     with tempfile.TemporaryDirectory() as d:
-        subprocess.run(["cargo", "test", "--quiet", "--", "picture_", "each_page_offers", "--include-ignored"], cwd=ROOT, env={**os.environ, "NP_SHOTS": d}, check=True)
+        subprocess.run(["cargo", "test", "--quiet", "--", *tests, "--include-ignored"], cwd=ROOT, env={**os.environ, "NP_SHOTS": d}, check=True)
         found = {}
         for f in glob.glob(os.path.join(d, "*.raw")):
             name, w, h = re.fullmatch(r"(.+)-(\d+)x(\d+)\.raw", os.path.basename(f)).groups()
@@ -84,7 +84,7 @@ def drawings():
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    made = drawings()
+    made = drawings("picture_", "each_page_offers")
     save = lambda img, name: img.save(os.path.join(OUT, name + ".png"), optimize=True)
 
     def island(img, name):
@@ -123,4 +123,5 @@ def main():
     save(strip.resize((960, 105), Image.LANCZOS), "dock")
 
 
-main()
+if __name__ == "__main__":
+    main()

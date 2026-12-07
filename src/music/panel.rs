@@ -575,6 +575,7 @@ impl Panel for MusicPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::painter::shot;
 
     #[test]
     fn no_lyrics_note_shows_only_after_a_lookup_found_none() {
@@ -644,10 +645,7 @@ mod tests {
         assert_eq!(app_name("vlc.exe"), "Vlc");
     }
 
-    #[test]
-    #[ignore = "a picture for the README"]
-    fn picture_music() {
-        use crate::ui::painter::shot;
+    fn playing() -> MusicPanel {
         let (tx, _rx) = EventSender::new(Default::default());
         let mut m = MusicPanel::new(tx);
         m.snap = Some(MediaSnapshot {
@@ -667,9 +665,36 @@ mod tests {
         m.lyrics_on = true;
         let line = |at_ms, text: &str| LyricLine { at_ms, text: text.into() };
         m.lyrics.push_back((("Evening over the hills".into(), "The Paper Lanterns".into()), vec![line(80_000, "And the lights come on below"), line(88_000, "One by one by one")]));
+        m
+    }
+
+    #[test]
+    #[ignore = "a picture for the README"]
+    fn picture_music() {
+        let mut m = playing();
         shot::tab(PanelId::Music, |p, area, hits| {
             m.art = Some(shot::landscape(p, 320, 320, 0));
             m.draw(p, area, hits);
         });
+    }
+
+    /// The wave once round, a picture every 40 ms. It goes by the clock, so
+    /// each waits a whole round and those 40 ms.
+    #[test]
+    #[ignore = "for scripts/film.py; takes a minute"]
+    fn film_music() {
+        // As in the app: the music service needs COM on the thread that drops it.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        let mut m = playing();
+        let start = std::time::Instant::now();
+        for i in 0..(WAVE_PERIOD_MS / 40) {
+            let at = std::time::Duration::from_millis(i * (WAVE_PERIOD_MS + 40));
+            std::thread::sleep(at.saturating_sub(start.elapsed()));
+            shot::tab_as(&format!("film-music-{i:03}"), PanelId::Music, |p, area, hits| {
+                m.art = Some(shot::landscape(p, 320, 320, 0));
+                m.snap.as_mut().unwrap().updated_at_ms = now_ms();
+                m.draw(p, area, hits);
+            });
+        }
     }
 }

@@ -983,23 +983,25 @@ mod tests {
         assert_eq!(offset_in(small, big), Vector2 { x: 60.0, y: 0.0 });
     }
 
-    #[test]
-    #[ignore = "a picture for the README"]
-    fn picture_dock() {
+    const THICK: f32 = 48.0;
+
+    /// The dock with made-up apps, at the bottom of `h` DIP.
+    fn picture(name: &str, h: f32, lens: impl Fn(f32) -> Lens) {
         use crate::ui::painter::shot;
-        const THICK: f32 = 48.0;
         let app = |p: &mut Painter, glyph, c, (running, active), badge: Option<&str>| TaskCell {
             icon: Some(shot::app_icon(p, 40, glyph, c)),
-            large: None,
+            large: Some(shot::app_icon(p, 80, glyph, c)),
             badge: badge.map(Into::into),
             running,
             active,
             flashing: false,
         };
         let contents = Contents { search: true, tasks: 8, tray: 0, chevron: true, mic: true, battery: true, clock: true };
-        let parts = layout_dock(THICK, 1200.0, false, contents);
-        let w = parts.len.ceil();
-        shot::clear("dock", w as u32, THICK as u32, |p| {
+        let w = layout_dock(THICK, 1200.0, false, contents).len.ceil();
+        let lens = lens(w);
+        let thick = THICK + lens.swell();
+        let parts = layout_dock(thick, 1200.0, false, contents).moved(0.0, h - thick);
+        shot::clear(name, w as u32, h as u32, |p| {
             let tasks = vec![
                 app(p, '\u{E8B7}', Rgba(0xEA, 0xB3, 0x08, 0xFF), (true, false), None),
                 app(p, '\u{E774}', Rgba(0x3B, 0x82, 0xF6, 0xFF), (true, true), None),
@@ -1012,7 +1014,7 @@ mod tests {
             ];
             let theme = Theme::default();
             let scene = BarScene {
-                clock: Some(("18:24".into(), "07-12-2026".into())),
+                clock: Some(super::super::clock::clock_text()),
                 accent: theme.accent,
                 hover: None,
                 search: true,
@@ -1022,8 +1024,25 @@ mod tests {
                 tray: Vec::new(),
                 chevron: Some(false),
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens: Lens { at: 0.0, strength: 0.0, on: false }, hair: 0.5 };
-            paint(p, &parts, RectF { x: 0.0, y: 0.0, w, h: THICK }, &scene, &look);
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5 };
+            paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
+    }
+
+    #[test]
+    #[ignore = "a picture for the README"]
+    fn picture_dock() {
+        picture("dock", THICK, |_| Lens::default());
+    }
+
+    /// The pointer going along the dock: from 0.08 to 0.68 of it.
+    #[test]
+    #[ignore = "for scripts/film.py"]
+    fn film_dock() {
+        const FRAMES: u32 = 44;
+        for i in 0..FRAMES {
+            let strength = (i.min(FRAMES - 1 - i) as f32 / 4.0).min(1.0);
+            picture(&format!("film-dock-{i:03}"), THICK + 10.0, |w| Lens { at: w * (0.08 + 0.6 * i as f32 / (FRAMES - 1) as f32), strength, on: true });
+        }
     }
 }

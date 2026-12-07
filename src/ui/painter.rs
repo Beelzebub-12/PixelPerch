@@ -525,11 +525,16 @@ pub mod shot {
 
     /// A tab as it is in the open island (NP_WIDTH: another width than usual).
     pub fn tab(id: PanelId, f: impl FnOnce(&mut Painter, RectF, &mut Vec<HitRegion>)) {
+        tab_as(&format!("tab-{}", id.config_name()), id, f);
+    }
+
+    /// One of several of the same tab, for scripts/film.py.
+    pub fn tab_as(name: &str, id: PanelId, f: impl FnOnce(&mut Painter, RectF, &mut Vec<HitRegion>)) {
         let order = crate::panels::panel_order(&crate::config::Config::default().panels);
         let island = crate::config::IslandCfg::default();
         let shoulders = 2.0 * crate::layout::shoulder_dip(&island, crate::layout::SizeClass::Expanded);
         let w = std::env::var("NP_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(island.expanded_w) - shoulders;
-        clear(&format!("tab-{}", id.config_name()), w as u32, 260, |p| {
+        clear(name, w as u32, 260, |p| {
             let mut hits = Vec::new();
             let full = RectF { x: 0.0, y: 0.0, w, h: 260.0 };
             let area = crate::ui::tabs::draw_tabs(p, full, &order, id, &mut hits);

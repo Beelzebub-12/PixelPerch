@@ -492,6 +492,21 @@ mod tests {
         crate::ui::painter::shot::tab(PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
     }
 
+    /// A reminder being typed, letter by letter, and then set.
+    #[test]
+    #[ignore = "for scripts/film.py"]
+    fn film_calendar() {
+        use crate::ui::painter::shot;
+        let text = "call mum tomorrow 6pm";
+        let mut c = CalendarPanel::bare();
+        for i in 0..=text.len() {
+            c.field = Field::typed(&text[..i]);
+            shot::tab_as(&format!("film-calendar-{i:03}"), PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
+        }
+        c.set_reminder(remind::now());
+        shot::tab_as(&format!("film-calendar-{:03}", text.len() + 1), PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
+    }
+
     #[test]
     #[ignore = "a picture for the README"]
     fn picture_calendar() {

@@ -12,7 +12,7 @@
 
 ### [⬇ Download PixelPerch-Setup.exe](https://github.com/Rover1218/PixelPerch/releases/latest/download/PixelPerch-Setup.exe)
 
-![The island with music playing, and the dock](docs/pictures/desktop.png)
+![The island opens with music, a reminder is typed, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
 
 </div>
 

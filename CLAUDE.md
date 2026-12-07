@@ -13,6 +13,7 @@ cargo test --quiet                      # all tests; about a second
 cargo build --release                   # 1 to 4 minutes (LTO)
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1    # build, then install to .\app and start
 python scripts\pictures.py              # draws docs\pictures again (needs Pillow)
+python scriptsilm.py                  # the README's film, link.png and distilm.mp4 (needs ffmpeg too)
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 1.2.3 -Notes "..." -Publish
 ```
 
@@ -270,7 +271,7 @@ When trying things in the running app on somebody's PC:
 
 ## Where it stands
 
-The owner's list of features is complete as of 1.1.1. They asked for no further
+The owner's list of features is complete as of 1.1.2. They asked for no further
 suggestions: fix what is reported, and build something new only when asked.
 
 ## Not proven yet

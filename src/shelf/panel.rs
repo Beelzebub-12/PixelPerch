@@ -433,6 +433,19 @@ mod tests {
         shot::tab(PanelId::Shelf, |p, area, hits| filled(p).draw(p, area, hits));
     }
 
+    /// A file over the island, and then on the shelf.
+    #[test]
+    #[ignore = "for scripts/film.py"]
+    fn film_shelf() {
+        let mut over = ShelfPanel { dragged: Some(true), at: (150.0, 130.0), ..ShelfPanel::default() };
+        shot::tab_as("film-shelf-000", PanelId::Shelf, |p, area, hits| over.draw(p, area, hits));
+        shot::tab_as("film-shelf-001", PanelId::Shelf, |p, area, hits| {
+            let mut s = filled(p);
+            s.items.truncate(1);
+            s.draw(p, area, hits);
+        });
+    }
+
     /// Its other looks: empty at the small width, files over it at the usual.
     #[test]
     #[ignore = "pictures to look at"]
