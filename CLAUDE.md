@@ -95,7 +95,10 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   would argue for ever.
 - **Tray icons** (`tray/`): our own `Shell_TrayWnd` window gets them first and
   passes everything on to Windows' taskbar. Icons of programs run as
-  administrator never reach us; `held.rs` adopts them.
+  administrator never reach us, nor do those added while Windows' taskbar is in
+  front of ours (at sign-in, when everything starts at once); `held.rs` adopts
+  them. An adopted icon doesn't say where its clicks go, so until its app has
+  answered `ask_silent` it is "silent": a click opens its program instead.
 - **Apps that leave the taskbar and come back** (`tray/host.rs`): an app that
   goes to the tray calls `ITaskbarList::DeleteTab`, and later `AddTab`. Windows
   finds the taskbar for that through the `TaskbandHWND` property of the first

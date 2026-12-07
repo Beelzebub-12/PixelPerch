@@ -182,12 +182,31 @@ impl Host {
             }
             return;
         }
+        let silent = self.tray.as_ref().is_some_and(|t| t.is_silent(icon.id));
         if !post_click(icon, click, cursor()) {
             // Its app is gone without saying so.
             if let Some(t) = &self.tray {
                 t.remove_window(icon.hwnd);
             }
             self.on_tray_changed();
+        } else if silent {
+            self.click_silent(icon, click);
+        }
+    }
+
+    /// A click whose app hasn't said where clicks go: it is asked once more,
+    /// and meanwhile its program can be opened.
+    fn click_silent(&mut self, icon: &Icon, click: TrayClick) {
+        if let Some(t) = &self.tray {
+            t.ask_silent();
+        }
+        let Some(i) = self.tray_bar() else { return };
+        if click == TrayClick::Right {
+            let on_dock = self.tray_view.shown.iter().position(|s| s.id == icon.id);
+            let anchor = self.bars[i].part_on_screen(on_dock.map_or(BarHit::Chevron, BarHit::Tray));
+            self.silent_menu(i, icon, anchor);
+        } else if click == TrayClick::Left {
+            crate::controls::system::open(&icon.exe);
         }
     }
 

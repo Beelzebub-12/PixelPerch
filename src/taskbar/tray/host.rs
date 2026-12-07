@@ -74,9 +74,10 @@ thread_local! {
     static SHARED: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
 }
 
-/// How long running apps get to add their icons again before the rest are
-/// taken from Windows' taskbar.
-const ADOPT_AFTER: Duration = Duration::from_secs(3);
+/// Running apps get this long to add their icons again before the rest are
+/// taken from Windows' taskbar, and then to answer when asked again. Several
+/// times: at sign-in everything starts at once, and slowly.
+const ADOPT_AFTER: [Duration; 4] = [Duration::from_secs(3), Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(40)];
 /// How long Windows' taskbar gets to answer a passed-on message.
 const FORWARD_MS: u32 = 2000;
 /// `COPYDATASTRUCT::dwData` of an icon message.
@@ -134,18 +135,34 @@ impl TrayHost {
     }
 
     /// Once running apps have had time to add their icons again, takes the
-    /// ones only Windows' taskbar has (see `held`).
+    /// ones only Windows' taskbar has (see `held`), and asks their apps where
+    /// the clicks go.
     pub fn adopt_missing_later(&self) {
-        let shared = self.shared.clone();
+        let (shared, hwnd) = (self.shared.clone(), self.hwnd);
         let spawned = std::thread::Builder::new().name("tray-held".into()).spawn(move || {
-            std::thread::sleep(ADOPT_AFTER);
-            if !shared.stopping.load(Ordering::SeqCst) {
+            for wait in ADOPT_AFTER {
+                std::thread::sleep(wait);
+                if shared.stopping.load(Ordering::SeqCst) {
+                    return;
+                }
                 adopt_missing(&shared);
+                ask_silent(&shared, HWND(hwnd as *mut _));
             }
         });
         if let Err(e) = spawned {
             log::debug(&format!("tray: held icons skipped: {e}"));
         }
+    }
+
+    /// Asks the apps of icons that can't be clicked yet once more.
+    pub fn ask_silent(&self) {
+        ask_silent(&self.shared, self.hwnd());
+    }
+
+    /// Whether clicks on this icon have nowhere to go: it was taken from
+    /// Windows' taskbar and its app hasn't answered.
+    pub fn is_silent(&self, id: TrayId) -> bool {
+        lock(&self.shared.store).silent().contains(&id)
     }
 
     /// Every icon, in the order apps added them.
@@ -169,10 +186,7 @@ impl TrayHost {
     /// Puts ours back in front if Windows' taskbar came above it.
     pub fn ensure_first(&self) {
         link_band(self.hwnd());
-        let first = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();
-        if first != Some(self.hwnd()) {
-            bring_to_front(self.hwnd());
-        }
+        come_first(self.hwnd());
     }
 
     /// Drops the icons of a window that is gone; whether there were any.
@@ -196,6 +210,13 @@ impl Drop for TrayHost {
 /// A lock that survives a panic elsewhere (the data stays usable).
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn come_first(hwnd: HWND) {
+    let first = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();
+    if first != Some(hwnd) {
+        bring_to_front(hwnd);
+    }
 }
 
 fn bring_to_front(hwnd: HWND) {
@@ -223,8 +244,27 @@ fn link_band(hwnd: HWND) {
     }
 }
 
+/// The answers go to the first `Shell_TrayWnd`, so ours is put there first.
+fn ask_silent(shared: &Shared, hwnd: HWND) {
+    let owners: Vec<u32> = {
+        let store = lock(&shared.store);
+        let silent = store.silent();
+        store.icons().iter().filter(|i| silent.contains(&i.id)).map(|i| i.hwnd).collect()
+    };
+    if !owners.is_empty() {
+        log::debug(&format!("tray: asking about {} icon(s) that can't be clicked", owners.len()));
+        come_first(hwnd);
+        held::ask_again(&owners);
+    }
+}
+
 fn adopt_missing(shared: &Shared) {
-    let Some(explorer) = explorer::explorer_main_tray() else { return };
+    if let Some(tray) = explorer::explorer_main_tray() {
+        adopt_from(shared, tray);
+    }
+}
+
+fn adopt_from(shared: &Shared, explorer: HWND) {
     // Not under the lock: Explorer may be slow, and apps may be adding.
     let known: Vec<TrayId> = lock(&shared.store).icons().iter().map(|i| i.id).collect();
     let found = held::missing_icons(&settings::read_settings(), explorer, &known);
@@ -460,6 +500,39 @@ mod tests {
             count(&|i| super::super::settings::is_promoted(&settings, match i.id { TrayId::Guid(g) => Some(g), _ => None }, i.uid, &i.exe)),
         );
         assert!(!icons.is_empty());
+    }
+
+    /// Live check (run with --ignored): at sign-in apps may add their icons
+    /// while Windows' taskbar is in front, so we only take them over, with no
+    /// way to click them. Asked again, their apps tell us. Counts only.
+    #[test]
+    #[ignore]
+    fn live_icons_we_only_took_over_can_be_clicked_after_asking() {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetShellWindow};
+        let (tx, _rx) = EventSender::new(HWND::default());
+        let host = TrayHost::start(tx).expect("tray host");
+        // Explorer's own, also while the app runs with its dock.
+        let pid_of = |h: HWND| {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            pid
+        };
+        let shell = pid_of(unsafe { GetShellWindow() });
+        let mut tray = None;
+        while let Ok(h) = unsafe { FindWindowExW(None, tray, w!("Shell_TrayWnd"), None) } {
+            tray = Some(h);
+            if pid_of(h) == shell {
+                break;
+            }
+        }
+        adopt_from(&host.shared, tray.expect("Windows' taskbar"));
+        let (all, before) = (host.snapshot().len(), lock(&host.shared.store).silent().len());
+        host.ask_silent();
+        std::thread::sleep(Duration::from_secs(3));
+        let after = lock(&host.shared.store).silent().len();
+        host.stop();
+        println!("icons {all}, not clickable: {before} before asking, {after} after");
+        assert!(before > 0 && after < before);
     }
 
     /// Live check (run with --ignored): an app asking where its icon is

@@ -42,6 +42,7 @@ const MENU_GAP: f32 = 10.0;
 const GLYPH_PIN: char = '\u{E718}';
 const GLYPH_UNPIN: char = '\u{E77A}';
 const GLYPH_SETTINGS: char = '\u{E713}';
+const GLYPH_OPEN: char = '\u{E8A7}';
 const GLYPH_TASKBAR: char = '\u{E75B}';
 
 /// A line of an app's right-click menu.
@@ -108,6 +109,8 @@ pub(super) enum MenuCmd {
     Open(String),
     Run(TrayCommand),
     SetAutohide(bool),
+    /// Start this program (one already running then shows itself).
+    Start(String),
 }
 
 pub(super) struct MenuItem {
@@ -402,6 +405,12 @@ impl Host {
         self.toggle_menu(i, MenuOf::Dock, items, Some(anchor));
     }
 
+    /// Right click on a tray icon whose app can't be reached for its own menu.
+    pub(super) fn silent_menu(&mut self, i: usize, icon: &Icon, anchor: Option<RectI>) {
+        let open = MenuItem { label: "Open".into(), glyph: Some(GLYPH_OPEN), icon: None, bold: false, cmd: MenuCmd::Start(icon.exe.clone()) };
+        self.toggle_menu(i, MenuOf::Tray(icon.id), vec![open], anchor);
+    }
+
     /// Opens a glass menu beside `anchor`, or closes it when it's already
     /// open (or only just closed).
     fn toggle_menu(&mut self, i: usize, of: MenuOf, items: Vec<MenuItem>, anchor: Option<RectI>) {
@@ -477,6 +486,7 @@ impl Host {
                 }
             }
             MenuCmd::Run(c) => self.tx.send(AppEvent::Run(c)),
+            MenuCmd::Start(exe) => crate::controls::system::open(&exe),
             MenuCmd::SetAutohide(on) => self.save("autohide", if on { "true" } else { "false" }),
         }
     }

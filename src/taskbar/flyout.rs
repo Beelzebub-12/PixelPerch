@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCWSTR, Result, w};
 
 use super::geometry::{self, Side};
+use super::tray::parse::TrayId;
 use crate::config::{Rgba, Theme};
 use crate::layout::{RectF, RectI};
 use crate::monitors::MonitorInfo;
@@ -66,6 +67,8 @@ pub enum MenuOf {
     More,
     /// Right click on the dock itself.
     Dock,
+    /// Right click on a tray icon whose app can't be reached.
+    Tray(TrayId),
 }
 
 /// Whether a click should open `kind`, given when a flyout last closed.

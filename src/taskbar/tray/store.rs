@@ -93,6 +93,11 @@ impl<I: Clone> TrayStore<I> {
         true
     }
 
+    /// Adopted icons whose app hasn't said where their clicks go.
+    pub fn silent(&self) -> Vec<TrayId> {
+        self.icons.iter().filter(|t| t.callback == 0 && self.adopted.contains(&t.id)).map(|t| t.id).collect()
+    }
+
     /// Drops the icons of a window that is gone; whether there were any.
     pub fn remove_window(&mut self, hwnd: u32) -> bool {
         let before = self.icons.len();
@@ -183,6 +188,21 @@ mod tests {
         assert_eq!((s.icons().len(), s.icons()[0].callback, s.icons()[0].tip.as_str()), (1, 0x401, "new"));
         // Now it is an ordinary icon: a second add is refused.
         assert_eq!(s.apply(&add, Some(3), "x.exe"), (false, false));
+    }
+
+    #[test]
+    fn an_adopted_icon_is_silent_until_its_app_says_where_clicks_go() {
+        let held = |uid, callback| TrayIcon { id: TrayId::Window(uid, 1), hwnd: uid, uid: 1, callback, icon: Some(1), tip: String::new(), hidden: false, version: 0, exe: "x.exe".into() };
+        let mut s: TrayStore<u8> = TrayStore::default();
+        s.adopt(held(1, 0));
+        s.adopt(held(2, 0xB00));
+        // An app may want no clicks at all: that one isn't silent.
+        s.apply(&parse_tray(&nid(0, 956, 4, 3, 1, 0, 0, "c", 0, 0, 0, None)).unwrap(), None, "y.exe");
+        assert_eq!(s.silent(), vec![TrayId::Window(1, 1)]);
+        s.apply(&parse_tray(&nid(1, 956, 4, 1, 1, 0, 0, "tip", 0, 0, 0, None)).unwrap(), None, "x.exe");
+        assert_eq!(s.silent().len(), 1, "a new tip alone doesn't help");
+        s.apply(&parse_tray(&nid(0, 956, 1, 1, 1, 0x401, 0, "", 0, 0, 0, None)).unwrap(), None, "x.exe");
+        assert!(s.silent().is_empty());
     }
 
     #[test]

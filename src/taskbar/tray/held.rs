@@ -1,9 +1,11 @@
 //! Icons Windows' taskbar already holds that their apps never sent us.
 //!
 //! When our bar starts it asks running apps to add their icons again, but
-//! Windows keeps that request from apps running as administrator (and a few
-//! apps ignore it). Explorer still has their icons, and Windows' settings
-//! keep each one's picture and tip, so we take them from there.
+//! Windows keeps that request from apps running as administrator, a few apps
+//! ignore it, and at sign-in others answer while Windows' taskbar is in front
+//! of ours. Explorer still has their icons, and Windows' settings keep each
+//! one's picture and tip, so we take them from there. Where their clicks go
+//! isn't kept anywhere: `ask_again` has their apps say it.
 
 use std::sync::Arc;
 
@@ -15,17 +17,19 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, LR_DEFAULTCOLOR, PostMessageW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, WM_COPYDATA, WM_MOUSEMOVE, WM_USER,
+    CreateIconFromResourceEx, FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, LR_DEFAULTCOLOR, PostMessageW, RegisterWindowMessageW,
+    SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_COPYDATA, WM_MOUSEMOVE, WM_USER,
 };
 
+use super::click::VERSION_3;
 use super::host::{DATA_ICON_RECT, FIRST_REGISTERED, Icon, OwnedIcon, QUERY_SIZE};
 use super::parse::{TrayId, icon_query};
 use super::settings::{IconSetting, read_look};
 use super::wide_handle;
+use crate::events::WM_APP_TRAY;
 use crate::log;
 use crate::taskmgr::sys;
-use windows::core::Result;
+use windows::core::{Result, w};
 
 /// How long Explorer gets to answer each question.
 const ASK_MS: u32 = 500;
@@ -89,11 +93,37 @@ fn find_missing(settings: &[IconSetting], explorer: HWND, known: &[TrayId]) -> V
     out
 }
 
+/// Asks the apps of these windows to add their icons again, as Windows does
+/// after Explorer restarts. The window that listens is often another one of
+/// the same app, so all its windows are asked.
+pub fn ask_again(hwnds: &[u32]) {
+    let pid_of = |h: HWND| {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        pid
+    };
+    let pids: Vec<u32> = hwnds.iter().map(|&h| pid_of(HWND(wide_handle(h) as *mut _))).filter(|&p| p != 0).collect();
+    if pids.is_empty() {
+        return;
+    }
+    let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    let mut after = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, after, None, None) } {
+        if pids.contains(&pid_of(h)) {
+            // Refused by most administrator apps.
+            let _ = unsafe { PostMessageW(Some(h), created, WPARAM(0), LPARAM(0)) };
+        }
+        after = Some(h);
+    }
+}
+
 fn held_icon(s: &IconSetting, w: &Owner, uid: u32) -> Icon {
     let (tip, png) = read_look(&s.key);
     let hwnd = HWND(wide_handle(w.hwnd) as *mut _);
     // Any message reaches an ordinary app, so only an admin app's can be told.
-    let callback = if sys::needs_admin(w.pid) {
+    let callback = if w.pid == std::process::id() {
+        Some(WM_APP_TRAY)
+    } else if sys::needs_admin(w.pid) {
         // A pointer passing over the icon: what Windows itself sends.
         click_message(&mut |m| unsafe { PostMessageW(Some(hwnd), m, WPARAM(uid as usize), LPARAM(WM_MOUSEMOVE as isize)) }.is_ok())
     } else {
@@ -107,7 +137,9 @@ fn held_icon(s: &IconSetting, w: &Owner, uid: u32) -> Icon {
         icon: png.and_then(|b| icon_from_png(&b)),
         tip,
         hidden: false,
-        version: 0,
+        // Not kept either: with this one the app gets every message it may be
+        // waiting for.
+        version: VERSION_3,
         exe: s.exe.clone(),
     }
 }

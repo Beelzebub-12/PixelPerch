@@ -24,6 +24,8 @@ const WM_RBUTTONDOWN: usize = 0x204;
 const WM_RBUTTONUP: usize = 0x205;
 const WM_CONTEXTMENU: usize = 0x7B;
 const NIN_SELECT: usize = 0x400;
+/// From this version on, icons also get `NIN_SELECT` and `WM_CONTEXTMENU`.
+pub(super) const VERSION_3: u32 = 3;
 /// Icons at this version get the pointer and their id with each message.
 const VERSION_4: u32 = 4;
 
@@ -36,7 +38,7 @@ pub fn callback_messages(version: u32, click: TrayClick, uid: u32, x: i16, y: i1
         TrayClick::Double => vec![WM_LBUTTONDBLCLK, WM_LBUTTONUP],
         TrayClick::Hover => vec![WM_MOUSEMOVE],
     };
-    if !v4 {
+    if version < VERSION_3 {
         // Older icons get only the mouse messages.
         msgs.retain(|&m| m != NIN_SELECT && m != WM_CONTEXTMENU);
     }
@@ -94,6 +96,12 @@ mod tests {
     fn right_click_ends_with_contextmenu_for_version_4() {
         assert_eq!(callback_messages(4, TrayClick::Right, 1, 0, 0).last().unwrap().1 & 0xFFFF, 0x7B);
         assert_eq!(callback_messages(0, TrayClick::Right, 1, 0, 0), vec![(1, 0x204), (1, 0x205)]);
+    }
+
+    #[test]
+    fn version_3_icons_get_the_extra_messages_in_the_old_form() {
+        assert_eq!(callback_messages(3, TrayClick::Right, 5, 10, 20), vec![(5, 0x204), (5, 0x205), (5, 0x7B)]);
+        assert_eq!(callback_messages(3, TrayClick::Left, 5, 10, 20), vec![(5, 0x201), (5, 0x202), (5, 0x400)]);
     }
 
     #[test]
