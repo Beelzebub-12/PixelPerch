@@ -179,7 +179,7 @@ is installed only on a click.
 
 - **Light above all.** No background polling beyond the cursor check of the
   closed island and, while screen time is on, one look every five seconds at
-  which window is in front; no web view, few dependencies. `scripts\measure.ps1` measures;
+  which window is in front, with one in six also at what runs; no web view, few dependencies. `scripts\measure.ps1` measures;
   results go into `docs\footprint.md`.
 - **All data next to the exe**, in `data\`, with limits on its size. Private
   clipboard text is sealed with DPAPI.
@@ -192,6 +192,8 @@ is installed only on a click.
   it is given is never taken as a move; dragged out, the target copies, or
   moves when the user has chosen that.
 - **Screen time** knows apps by name and minutes only: no titles, no addresses.
+  Background time counts only apps that were in front in the kept days (most of
+  what runs is no app), never Windows' own, and only while someone is there.
 - **Updates are never silent** and always signed.
 - **Files are never overwritten** by the converter, and originals only read.
   Office is used in its own hidden process with macros off; an Office the user

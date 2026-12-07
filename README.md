@@ -227,13 +227,15 @@ another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`.
 | Notes | `notes.json` |
 | Reminders, until a week after their time | `reminders.json` |
 | Where the files on the shelf are, not the files themselves | `shelf.json` |
-| How long each app was in front, for at most 14 days | `screentime.json` |
+| How long each app was in front and in the background, for at most 14 days | `screentime.json` |
 
 Copies from password managers are encrypted, so only your Windows account can
 read them. You can also leave them out, in Settings.
 
 **Screen time** never leaves your PC. It counts only names of apps and minutes,
-not what you do in them. To stop it, switch the tab off in **Settings, Tabs**; the
+not what you do in them. "Background" is how long an app ran behind another one,
+also in the tray, while you were at the PC; it counts for apps you have opened in
+the last days, and isn't part of the total. To stop it, switch the tab off in **Settings, Tabs**; the
 bin in the tab deletes what was counted.
 
 ## Questions

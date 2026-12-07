@@ -1,5 +1,5 @@
-//! Screen time: how long each app was in front, for the last days. Only
-//! counted while its tab is on, and only kept in `data\screentime.json`.
+//! Screen time: how long each app was in front, and how long it ran behind
+//! the others meanwhile, for the last days. Only counted while its tab is on, and only kept in `data\screentime.json`.
 
 pub mod panel;
 pub mod watch;
@@ -21,11 +21,23 @@ pub struct App {
     pub exe: String,
 }
 
+type Days = BTreeMap<i64, BTreeMap<String, u64>>;
+
+/// An app of some days: milliseconds in front, and behind others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Used {
+    pub name: String,
+    pub front: u64,
+    pub behind: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Log {
     /// Per day (its number) and app: milliseconds in front.
-    days: BTreeMap<i64, BTreeMap<String, u64>>,
+    days: Days,
+    /// The same for running while something else was in front.
+    behind: Days,
     /// Where each app's program is, for its icon. Not what an app is known
     /// by: many are in another folder after every update.
     exes: BTreeMap<String, String>,
@@ -40,16 +52,28 @@ impl Log {
         self.forget(day);
     }
 
+    pub fn add_behind(&mut self, day: i64, name: &str, ms: u64) {
+        *self.behind.entry(day).or_default().entry(name.into()).or_default() += ms;
+        self.forget(day);
+    }
+
+    /// Every app that was in front on a day still kept, and its program.
+    pub fn known(&self) -> &BTreeMap<String, String> {
+        &self.exes
+    }
+
     /// Days furthest from today go first, once there are too many. Not simply
     /// the old ones: a PC that starts with a wrong date would lose them all.
     pub fn forget(&mut self, today: i64) {
-        if self.days.len() <= KEPT {
+        if self.days.len().max(self.behind.len()) <= KEPT {
             return;
         }
-        while self.days.len() > KEPT
-            && let Some(far) = self.days.keys().copied().max_by_key(|d| (d - today).abs())
-        {
-            self.days.remove(&far);
+        for days in [&mut self.days, &mut self.behind] {
+            while days.len() > KEPT
+                && let Some(far) = days.keys().copied().max_by_key(|d| (d - today).abs())
+            {
+                days.remove(&far);
+            }
         }
         let days = &self.days;
         self.exes.retain(|name, _| days.values().any(|apps| apps.contains_key(name)));
@@ -60,15 +84,16 @@ impl Log {
     }
 
     /// The apps of some days, the most used first.
-    pub fn apps(&self, days: RangeInclusive<i64>) -> Vec<(String, u64)> {
-        let mut sums: BTreeMap<&str, u64> = BTreeMap::new();
-        for (_, apps) in self.days.range(days) {
-            for (name, ms) in apps {
-                *sums.entry(name).or_default() += ms;
-            }
+    pub fn apps(&self, days: RangeInclusive<i64>) -> Vec<Used> {
+        let mut sums: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+        for (name, ms) in self.days.range(days.clone()).flat_map(|(_, apps)| apps) {
+            sums.entry(name).or_default().0 += ms;
         }
-        let mut out: Vec<(String, u64)> = sums.into_iter().map(|(n, ms)| (n.to_string(), ms)).collect();
-        out.sort_by(|a, b| b.1.cmp(&a.1));
+        for (name, ms) in self.behind.range(days).flat_map(|(_, apps)| apps) {
+            sums.entry(name).or_default().1 += ms;
+        }
+        let mut out: Vec<Used> = sums.into_iter().map(|(n, (front, behind))| Used { name: n.into(), front, behind }).collect();
+        out.sort_by_key(|u| std::cmp::Reverse((u.front, u.behind)));
         out
     }
 
@@ -114,9 +139,31 @@ mod tests {
         l.add(101, &app("b"), 7);
         l.add(101, &app("a"), 1);
         l.add(101, &app("a"), 1);
-        assert_eq!(l.apps(101..=101), [("b".to_string(), 7), ("a".into(), 2)]);
+        let used = |name: &str, front, behind| Used { name: name.into(), front, behind };
+        assert_eq!(l.apps(101..=101), [used("b", 7, 0), used("a", 2, 0)]);
         assert_eq!((l.total(101..=101), l.total(week(101)), l.total(99..=99)), (9, 14, 0));
-        assert_eq!(l.apps(week(101))[0], ("a".to_string(), 7));
+        assert_eq!(l.apps(week(101))[0], used("a", 7, 0));
+    }
+
+    #[test]
+    fn time_behind_others_is_told_apart() {
+        let mut l = Log::default();
+        l.add(100, &app("game"), 50);
+        l.add(100, &app("chat"), 1);
+        l.add_behind(100, "chat", 50);
+        l.add_behind(101, "chat", 9);
+        let used = |front, behind| Used { name: "chat".into(), front, behind };
+        assert_eq!((l.apps(100..=100)[1].clone(), l.apps(101..=101)), (used(1, 50), vec![used(0, 9)]));
+        // It isn't time of one's own.
+        assert_eq!((l.total(week(101)), l.used_days(week(101))), (51, 1));
+        (102..140).for_each(|d| l.add_behind(d, "chat", 1));
+        assert_eq!(l.behind.len(), KEPT);
+    }
+
+    #[test]
+    fn what_was_kept_before_there_was_a_behind_still_reads() {
+        let l: Log = serde_json::from_str(r#"{"days":{"100":{"a":5}},"exes":{"a":"C:/a.exe"}}"#).unwrap();
+        assert_eq!((l.total(100..=100), l.behind.len()), (5, 0));
     }
 
     #[test]

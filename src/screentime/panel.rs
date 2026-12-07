@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 use super::watch::Counter;
-use super::{DAYS, Log, time_text, week};
+use super::{DAYS, Log, MINUTE, Used, time_text, week};
 use crate::calendar::dates::{Day, distance};
 use crate::clipboard::panel::{clear_confirmed, tick_ms};
 use crate::config::{Rgba, data_dir};
@@ -20,9 +20,11 @@ use crate::ui::painter::{Align, Painter, TextStyle};
 const LEFT_W: f32 = 206.0;
 const GAP: f32 = 18.0;
 const PILL_H: f32 = 26.0;
-const ROW_H: f32 = 33.0;
+const ROW_H: f32 = 36.0;
 const ICON: f32 = 20.0;
 const LABEL_H: f32 = 16.0;
+/// Beside each app's bar: how long it ran in the background.
+const BEHIND_W: f32 = 138.0;
 const BAR_W: f32 = 18.0;
 /// Apps listed at most; the rest are seconds.
 const MOST: usize = 30;
@@ -89,7 +91,7 @@ impl TimePanel {
     fn read(&mut self, ctx: &Ctx) {
         let Some(c) = &self.counter else { return };
         self.log = c.log();
-        for (name, _) in self.log.apps(week(Day::today().number())).iter().take(MOST) {
+        for Used { name, .. } in self.log.apps(week(Day::today().number())).iter().take(MOST) {
             if !self.icons.contains_key(name) {
                 let icon = self.log.exe(name).and_then(|exe| exe_icon(ctx.dev, exe).ok());
                 self.icons.insert(name.clone(), icon);
@@ -160,7 +162,7 @@ impl TimePanel {
     fn draw_apps(&mut self, p: &mut Painter, r: RectF, today: i64) {
         let theme = p.theme.clone();
         let apps = self.log.apps(self.days(today));
-        let Some(most) = apps.first().map(|a| a.1.max(1) as f32) else {
+        let Some(most) = apps.first().map(|a| a.front.max(1) as f32) else {
             let mid = r.y + r.h / 2.0;
             let st = TextStyle { size: 13.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
             p.icon(GLYPH_TIME, RectF { y: mid - 44.0, h: 30.0, ..r }, 24.0, theme.subtext);
@@ -169,9 +171,10 @@ impl TimePanel {
             return;
         };
         let shown = apps.len().min(MOST);
+        let any_behind = apps.iter().any(|a| a.behind >= MINUTE);
         self.scroll = self.scroll.min(shown as f32 * ROW_H - r.h).max(0.0);
         p.push_clip(r);
-        for (i, (name, ms)) in apps.iter().take(shown).enumerate() {
+        for (i, Used { name, front, behind }) in apps.iter().take(shown).enumerate() {
             let row = RectF { y: r.y + i as f32 * ROW_H - self.scroll, h: ROW_H, ..r };
             if row.y + row.h <= r.y || row.y >= r.y + r.h {
                 continue;
@@ -182,13 +185,18 @@ impl TimePanel {
                 None => p.icon(GLYPH_APP, icon, 16.0, theme.subtext),
             }
             let st = TextStyle { size: 12.5, color: theme.text, ..TextStyle::default() };
-            let (x, words) = (row.x + ICON + 10.0, time_text(*ms));
+            let (x, words) = (row.x + ICON + 10.0, time_text(*front));
             let soft = TextStyle { size: 12.0, color: theme.subtext, align: Align::Right, ..st };
             let tw = p.text_width(&words, &soft).ceil() + 2.0;
             let line = RectF { x, y: row.y + 3.0, w: row.x + row.w - x, h: 18.0 };
             p.text(name, RectF { w: line.w - tw - 8.0, ..line }, &st);
             p.text(&words, RectF { x: line.x + line.w - tw, w: tw, ..line }, &soft);
-            p.progress(RectF { x, y: row.y + 24.0, w: line.w, h: 3.0 }, *ms as f32 / most, theme.accent);
+            if *behind >= MINUTE {
+                let st = TextStyle { size: 11.0, ..soft };
+                p.text(&format!("+{} background", time_text(*behind)), RectF { x: line.x + line.w - BEHIND_W, y: row.y + 18.0, w: BEHIND_W, h: 15.0 }, &st);
+            }
+            let w = if any_behind { line.w - BEHIND_W - 8.0 } else { line.w };
+            p.progress(RectF { x, y: row.y + 24.0, w, h: 3.0 }, *front as f32 / most, theme.accent);
         }
         p.pop_clip();
     }
@@ -288,6 +296,9 @@ mod tests {
             for (name, _, _, minutes) in apps {
                 t.log.add(today - back, &App { name: name.into(), exe: String::new() }, minutes * 600 * part);
             }
+        }
+        for (name, minutes) in [("Chat", 185), ("Music", 142), ("Browser", 75), ("Code editor", 34)] {
+            t.log.add_behind(today, name, minutes * 60_000);
         }
         for (name, glyph, c, _) in apps {
             let icon = shot::app_icon(p, 40, glyph, c);
