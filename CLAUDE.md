@@ -1,0 +1,236 @@
+# PixelPerch: notes for coding agents and contributors
+
+A Dynamic-Island-style notch and a taskbar replacement ("the dock") for
+Windows 11. One Rust program of about 2 MB, no framework, no web view. The
+[README](README.md) says what it does for people; this file says how it works
+and what to watch out for. Keep it true: when you change something described
+here, change it here too.
+
+## Commands
+
+```powershell
+cargo test --quiet                      # all tests; about a second
+cargo build --release                   # 1 to 4 minutes (LTO)
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1    # build, then install to .\app and start
+python scripts\pictures.py              # draws docs\pictures again (needs Pillow)
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 1.2.3 -Notes "..." -Publish
+```
+
+- Rust 2024, `windows` crate 0.101, MSVC toolchain. `.cargo/config.toml` links
+  the C runtime statically, so no redistributable is needed.
+- `#[ignore]`d tests touch the real PC (they read windows, start Office or
+  LibreOffice, play with the tray). Read one before running it. Those called
+  `picture_...` only draw pictures and are safe.
+- On the owner's PC, Rust is in `E:\Rust` and everything the build writes
+  belongs on `E:`, never on `C:`. `install.ps1` and `release.ps1` set this up.
+  For cargo by hand, set:
+  `RUSTUP_HOME=E:\Rust\rustup`, `CARGO_HOME=E:\Rust\cargo`,
+  `TEMP` and `TMP` = `<repo>\.tmp`, and put `E:\Rust\cargo\bin` on `PATH`.
+- `app\`, `.tmp\`, `dist\` and `target\` are not in git. `app\` is the owner's
+  own installed copy, **with their settings and history in `app\data`**.
+
+## How it is put together
+
+**One UI thread, one `App`** (`src/app.rs`). It owns the config, graphics,
+panels and tray icon, and reacts to window messages. Everything slow runs on a
+thread from `net::spawn` (COM ready, multithreaded) and answers with an
+`AppEvent` through `EventSender` (`src/events.rs`). Never block the UI thread.
+
+**Drawing.** The glass, sizes and springs are Windows.UI.Composition visuals
+(`src/render/island.rs`), animated by Windows itself: the app does no work per
+frame. Content is drawn with Direct2D and DirectWrite through `Painter`
+(`src/ui/painter.rs`), in DIPs, only when something changed. While drawing,
+panels push `HitRegion`s; clicks are matched against those.
+
+**Panels.** Each tab implements `Panel` (`src/panels/mod.rs`): `draw`,
+`on_open`, `on_close`, `on_action`, `on_event`, and more with defaults. A tab
+costs nothing while closed: what it needs starts in `on_open` and stops in
+`on_close`.
+
+To add a tab: a variant in `PanelId` (names, title, glyph), a line in
+`make_panel` (`app.rs`), its `Action` variant (`ui/hit.rs`), the default order
+in `config/mod.rs`, a switch in `settings/model.rs`, a `picture_` test, and the
+README.
+
+**Config.** `data\config.toml` next to the exe. Every key is optional, unknown
+keys are reported, and edits take effect at once (`config/watch.rs`). The
+Settings window only changes single keys in the text (`settings/edit.rs`), so
+comments and order stay.
+
+| Folder | What is in it |
+|---|---|
+| `app.rs`, `layout.rs`, `presence.rs`, `monitors.rs` | the island: sizes, when it hides, goes slim or opens, which screen |
+| `window/` | the overlay window, tray icon, hotkeys, keyboard hooks, watching other windows |
+| `render/`, `ui/` | compositor visuals, devices, pictures; painter, tabs, text field, logos |
+| `music/`, `search/`, `ai/`, `calendar/`, `widgets/`, `wallpaper/`, `tools/`, `taskmgr/`, `clipboard/`, `notifications/`, `controls/` | one per tab |
+| `popups/` | volume, brightness, Caps Lock and so on, and keeping Windows' own popups away |
+| `preview/` | Space on a file in Explorer |
+| `taskbar/` | the dock |
+| `settings/` | the Settings window |
+| `setup/`, `update/` | installing, package identity, removing; updates |
+| `net.rs`, `log.rs`, `support.rs`, `autostart.rs` | web requests, debug output (never to disk), "this PC doesn't have that", starting with Windows |
+
+Every file starts with a `//!` comment saying what it is for. Read that first.
+
+## The dock
+
+`src/taskbar/`. A thread-local `Host` on the UI thread owns a `Bar` per screen.
+
+- **Hiding Windows' taskbar** (`explorer.rs`): it is set to auto-hide and its
+  windows are hidden. What it was before goes into `data\taskbar-hidden.txt`
+  *first*, so every way out can restore it: quitting, the next start, and the
+  watchdog (`--watchdog <pid>`, a second copy of the exe that waits for the
+  first to end). Never change this order.
+- **Space for maximised windows** (`workarea.rs`): set without announcing it.
+  Explorer puts its own value back whenever it hears of a change, and the two
+  would argue for ever.
+- **Tray icons** (`tray/`): our own `Shell_TrayWnd` window gets them first and
+  passes everything on to Windows' taskbar. Icons of programs run as
+  administrator never reach us; `held.rs` adopts them.
+- **Re-entrancy**: menus and COM calls pump messages while `Host` is borrowed.
+  Messages that come then are queued (`Deferred`). Keep to that pattern, or it
+  panics, and a panic ends the app (`panic = "abort"`).
+- **Pins** are imported from Windows once, then kept in the config.
+- `[taskbar] preview = true` draws the dock over Windows' taskbar without
+  hiding it. Use that to look at changes.
+
+The island and dock must survive "minimise all" and "show desktop": while that
+happens, the desktop briefly looks like a fullscreen window, so both look again
+once the windows have settled (`window/foreground.rs`, `TIMER_SETTLE` in
+`app.rs`, `taskbar/tuck.rs`).
+
+## Setup, identity, updates
+
+There is **one exe with several jobs** (`src/setup/mod.rs`):
+
+| Started as | Does |
+|---|---|
+| a name containing "setup", no arguments | the install window |
+| `--install-to <dir>` | installs silently, without setting up notifications |
+| `--update <dir>` | takes the place of the app in `<dir>` and starts it |
+| `--uninstall` | copies itself to the temp folder and continues there as `--uninstall-from <dir>` |
+| `--trust`, `--untrust` | as administrator: the certificate, nothing else |
+| `--settings`, `--watchdog <pid>` | opens Settings; see "The dock" |
+| anything else | the app |
+
+Installing is per user: no administrator, an entry in `HKCU\...\Uninstall`, a
+Start menu shortcut, and the Run entry the app itself writes at its start.
+
+**Package identity** (`setup/identity.rs`). Reading notifications needs one. A
+small signed package (`package\pixelperch.msix`) with an "external location"
+gives it to the exe in its folder.
+
+- Windows ends every process of a package when the package is removed. So the
+  setup must not belong to it: as built, the manifest names a package that
+  doesn't exist (`PixelPerch.SetupApp`), and installing writes the same bytes
+  with `PixelPerch.Personal`. Both names have the same length on purpose.
+- The certificate's key was destroyed after signing (`make-package.ps1`), so
+  trusting it can't be abused. A new package therefore means a new certificate
+  and one more administrator question for everybody. Avoid changing
+  `package\content`.
+- The setup runs in the downloads folder and asks for an administrator, so it
+  loads DLLs only from System32 (`build.rs`, `setup::run`). Keep that.
+
+**Updates** (`src/update/`). 20 seconds after the start and then every ten
+minutes, the app reads `update.json` from the newest GitHub release. It holds
+the version, size, SHA-256 and an ECDSA P-256 signature over all three, checked
+with `res\update-key.txt`. A newer version is fetched, checked, and offered; it
+is installed only on a click.
+
+- `signed_text` in `update/offer.rs` and the text in `scripts\sign-update.ps1`
+  must stay the same.
+- To try updates without GitHub, build with `PIXELPERCH_FEED` set to an address
+  such as `http://127.0.0.1:8765/` and serve the two files there. `release.ps1`
+  clears that variable.
+
+## Making a release
+
+1. Everything committed, tests green, on the branch that is pushed.
+2. The update key is in `..\PixelPerch-Keys\update-key.txt`, next to the
+   repository, never inside it. **Never print, commit or upload it.** If it is
+   lost, installed copies can't be updated any more. Don't run `make-keys.ps1`
+   on a PC without it: that would make a different key.
+3. `scripts\release.ps1 -Version X.Y.Z -Notes "..." -Publish` (with `-Gh <path>`
+   if the GitHub CLI isn't on `PATH`). It sets the version in `Cargo.toml`,
+   tests, builds, signs, commits, tags, pushes, and creates the release with
+   both files. Without `-Publish` it only fills `dist\`.
+4. If it stops after the tag was pushed, create the release by hand with the
+   files in `dist\`:
+   `gh release create vX.Y.Z dist\PixelPerch-Setup.exe dist\update.json --latest`.
+5. A release must always have both files, under exactly these names.
+
+## Decisions already made
+
+- **Light above all.** No background polling beyond the cursor check of the
+  closed island, no web view, few dependencies. `scripts\measure.ps1` measures;
+  results go into `docs\footprint.md`.
+- **All data next to the exe**, in `data\`, with limits on its size. Private
+  clipboard text is sealed with DPAPI.
+- **Nothing goes online unasked** except the look for updates, which has a
+  switch. New services need a row in the README's "What goes online".
+- **No features that drive other apps' windows.** A tab with mute and end
+  buttons for calls was built and taken out again: it broke with every update
+  of the apps. Snap zones and a colour picker were declined too.
+- **Updates are never silent** and always signed.
+- **Files are never overwritten** by the converter, and originals only read.
+  Office is used in its own hidden process with macros off; an Office the user
+  works in is left alone.
+- **It has to work on every PC**: other drives, screens, scales, languages, no
+  battery, no microphone, no Office. Missing things are greyed out or left out
+  (`support.rs`).
+- Don't take code or layouts from other notch apps; several have licences that
+  forbid it.
+
+## Style
+
+- Comments and texts are short, plain English that says *why*. Test names are
+  sentences about behaviour (`a_running_program_can_be_replaced`).
+- Work out positions and decisions in pure functions and test those; keep the
+  Win32 part thin.
+- Errors are handled or logged with `log::debug`; user-facing ones are one
+  short sentence without codes.
+- Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`, `build:`.
+- Some files have CRLF line endings, some LF. Keep what the file has.
+
+## Looking at the result
+
+`painter::shot` draws without a window. `shot::take` and `shot::clear` write
+raw BGRA pictures into the folder named in `NP_SHOTS`; `shot::tab` draws a whole
+tab, `shot::landscape` and `shot::app_icon` stand in for real pictures. This is
+the safest way to check a change, and the README's pictures are made like this.
+Never put real content of anybody's PC into pictures, tests or logs.
+
+When trying things in the running app on somebody's PC:
+
+- Check first that no fullscreen game or call is going on.
+- Put back the pointer, the clipboard and `config.toml`. Don't print the
+  clipboard, window titles or network names.
+- Don't switch the microphone, Wi-Fi, Bluetooth or display mode. Don't close or
+  move windows that aren't ours.
+- Don't turn the dock on or off for the user, and ask before restarting
+  Explorer.
+
+## Pitfalls that cost time before
+
+- `WM_CLOSE` to the app's windows is not "quit". `WM_APP_QUIT` is.
+- A running exe can be renamed but not deleted. Updating relies on that;
+  `pixelperch.old` is removed at the next start.
+- The text painter centres vertically in its rectangle. Give text only the
+  height of the lines it needs.
+- Text on a composition surface must sit at whole pixels, or it shakes from one
+  redraw to the next (`place` in `painter.rs`).
+- Windows' "Transparency effects" may be off. Then there is no blur, and a
+  denser tint is used (`render::glass_tint`).
+- `SHGetFileInfo`-style icon bitmaps may have plain instead of premultiplied
+  alpha; `render/image.rs` fixes that.
+- In PowerShell 5.1, `$null` for a string parameter of a P/Invoke becomes "".
+  Use `[NullString]::Value`.
+- `Remove-Item -DeleteKey` works only with a literal `Cert:\` path, not through
+  the pipeline.
+
+## Not proven yet
+
+- Two screens with different scales have only been tested as logic.
+- Converting while the user's own Office is open, and icons of administrator
+  programs that identify themselves only by GUID.
+- Windows on ARM: the x64 build should run emulated; nobody has tried.
