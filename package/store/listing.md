@@ -24,7 +24,10 @@ Leave everything as it is. **Base price**: Free.
 It is an app, not a game. Answer truthfully; these are the facts:
 
 - no violence, sex, drugs, gambling or bad language
-- no chat or sharing between users, no purchases, no location from the device
+- no chat or sharing between users, no purchases
+- it doesn't find out or share where the user is: the weather is for a place
+  they type. Windows only asks about location because it counts the list of
+  Wi-Fi networks as that
 - it shows pictures from the internet (wallpapers) and opens websites in the
   user's browser, but isn't a browser
 
@@ -142,7 +145,7 @@ Notifications: the Notifications tab shows the ones Windows holds. Windows may a
 
 Dock: OFF by default. To test it, open Settings, Taskbar, and switch it on. The Windows taskbar is hidden while the dock is on. To get it back, switch the dock off there, or right-click the icon in the notification area, or quit or uninstall the app. A small helper process of the app also brings the taskbar back if the app ends unexpectedly. No Windows files are changed.
 
-Quick Controls: each tile changes the Windows switch of the same name, only when the user clicks it, and the same way back with the next click.
+Quick Controls: each tile changes the Windows switch of the same name, only when the user clicks it, and the same way back with the next click. The first time the Wi-Fi list is opened, Windows may ask for access to location, because it counts the names of nearby networks as that. The app only shows the list; it never works out, saves or sends a location from it. The weather is for a place the user types. If access is refused, everything else still works.
 
 Starting with Windows: uses the startupTask in the manifest. It can be switched off in the app's Settings, General, and in Windows Settings, Apps, Startup.
 
