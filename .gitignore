@@ -4,3 +4,4 @@
 /.superpowers
 *.pfx
 /dist
+__pycache__/
