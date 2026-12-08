@@ -182,6 +182,10 @@ is installed only on a click.
 
 ## The Microsoft Store's copy
 
+Live since 2026-12-08: https://apps.microsoft.com/detail/9P2959VB9726. A new
+version is a GitHub release and one upload there (Partner Center, **Start
+update**, Packages), which only the owner can do.
+
 `cargo --features store`, built and packed by `scripts\store.ps1` into
 `dist\PixelPerch-Store-<version>.msix`. It is unsigned: the Store signs it. What
 to fill in there is in `package\store\listing.md`; its pictures come from

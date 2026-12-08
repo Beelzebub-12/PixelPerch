@@ -10,6 +10,8 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 
+<a href="https://apps.microsoft.com/detail/9P2959VB9726"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="220" alt="Get it from Microsoft"></a>
+
 ### [⬇ Download PixelPerch-Setup.exe](https://github.com/Rover1218/PixelPerch/releases/latest/download/PixelPerch-Setup.exe)
 
 ![The island opens with music, a reminder is typed, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
@@ -38,7 +40,16 @@ settings and more. If you like, it also replaces the taskbar with a glass dock.
 
 ## Install
 
-You need Windows 11.
+You need Windows 11. There are two ways, and both are free. Pick one, not both:
+only one copy runs at a time, and each has its own settings.
+
+### From the Microsoft Store
+
+Open [PixelPerch in the Microsoft Store](https://apps.microsoft.com/detail/9P2959VB9726)
+and click **Get** or **Install**. Windows shows no warning, and the Store keeps
+it up to date.
+
+### With the setup file
 
 1. Download
    [PixelPerch-Setup.exe](https://github.com/Rover1218/PixelPerch/releases/latest/download/PixelPerch-Setup.exe)
@@ -184,9 +195,11 @@ go on to the next file; Space or Esc closes it.
 
 ## Updates
 
-PixelPerch looks for a new version here on GitHub every ten minutes. When there
-is one, an **Update** button shows in the island. One click puts it in place,
-and your settings stay. Nothing is installed without that click, and only
+**From the Microsoft Store:** the Store updates it.
+
+**With the setup file:** PixelPerch looks for a new version here on GitHub
+every ten minutes. When there is one, an **Update** button shows in the island.
+One click puts it in place, and your settings stay. Nothing is installed without that click, and only
 updates signed with this project's own key are accepted.
 
 To look right now: **Settings, Data & about**. To switch it off: **Settings,
@@ -195,7 +208,8 @@ General**.
 ## Uninstall
 
 **Windows Settings, Apps, Installed apps, PixelPerch, Uninstall.** You can keep
-your settings and history, or delete them too.
+your settings and history, or delete them too. The copy from the Store always
+takes them with it, screenshots too, so copy the ones you want to keep first.
 
 ## What goes online
 
@@ -204,7 +218,7 @@ files is sent.
 
 | Service | When | What it gets |
 |---|---|---|
-| GitHub | every ten minutes, with "Look for updates" on | a request for the newest version |
+| GitHub | only with the setup file's copy: every ten minutes, with "Look for updates" on | a request for the newest version |
 | Open-Meteo | in the Widgets tab, once you typed a place | that place |
 | Wallhaven, Picsum, Bing | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
@@ -216,7 +230,8 @@ As with any website, these services see your internet address. The whole
 ## Your data
 
 Everything is in the `data` folder next to `pixelperch.exe`. Unless you chose
-another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`.
+another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`. The copy from
+the Store has a folder of its own, which **Settings, Data & about** opens.
 
 | What | Where |
 |---|---|
@@ -231,7 +246,9 @@ another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`.
 | How long each app was in front and in the background, for at most 14 days | `screentime.json` |
 
 Copies from password managers are encrypted, so only your Windows account can
-read them. You can also leave them out, in Settings.
+read them. You can also leave them out, in Settings. The copy from the Store
+leaves them out at first, and encrypts everything in this table except settings
+and pictures.
 
 **Screen time** never leaves your PC. It counts only names of apps and minutes,
 not what you do in them. "Background" is how long an app ran behind another one,
