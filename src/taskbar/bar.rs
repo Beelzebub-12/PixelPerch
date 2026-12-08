@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAtt
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE,
-    RegisterClassExW, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    RegisterClassExW, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, Result, w};
@@ -75,8 +75,8 @@ const RIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x1A);
 const LINE_H: f32 = 16.0;
 const TEXT_SIZE: f32 = 12.0;
 const BATTERY_ICON: f32 = 16.0;
-/// The battery icon's box when it sits beside its percentage.
-const BATTERY_ICON_W: f32 = 22.0;
+/// Between the battery's icon and its percentage.
+const BATTERY_GAP: f32 = 3.0;
 /// App icons (DIP).
 pub const ICON: f32 = 20.0;
 /// A tray icon (Windows' small icon size) and the "^" arrow.
@@ -179,6 +179,9 @@ pub struct Bar {
     pub area: RectI,
     /// Where the window is (physical px); longer than `dock` while it shrinks.
     pub rect: RectI,
+    /// Where the window was when its parts were laid out: `hits` count from
+    /// there, also while the dock is tucked and the window only a strip.
+    laid: RectI,
     /// Where the dock is (physical px); `None` until the first draw.
     dock: Option<RectI>,
     /// The same while it isn't swollen under the pointer.
@@ -189,6 +192,8 @@ pub struct Bar {
     pub hiding: Hiding,
     /// Sliding into its edge; the window becomes a strip when it ends.
     tucking: bool,
+    /// The pointer is pushing against its edge; `TIMER_EDGE` runs.
+    pub edge_touched: bool,
     pub side: Side,
     /// Thickness and gap from the screen edge (DIP).
     thick: f32,
@@ -298,11 +303,13 @@ impl Bar {
             scene: None,
             area,
             rect: first,
+            laid: first,
             dock: None,
             rest: None,
             shrinking: false,
             hiding: Hiding::default(),
             tucking: false,
+            edge_touched: false,
             side,
             thick,
             gap,
@@ -367,6 +374,16 @@ impl Bar {
         self.rect = r;
         let show = if place == Place::Gone { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW };
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show) }
+    }
+
+    /// A tucked dock's strip goes above other topmost windows again: one of
+    /// them over it would take the pointer that calls the dock.
+    pub fn raise_strip(&self) {
+        if self.hiding.place() == Place::Tucked {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
     }
 
     /// Where the dock is when out and the pointer elsewhere (physical px);
@@ -501,6 +518,7 @@ impl Bar {
         }
         // Into window coordinates: the window can be larger than the dock.
         let at = offset_in(dock, self.rect);
+        self.laid = self.rect;
         let (dx, dy) = self.body_start();
         self.parts = parts.moved(at.x / s + dx, at.y / s + dy);
         self.hits = hits_of(&self.parts);
@@ -555,7 +573,8 @@ impl Bar {
             };
             let grows = matches!(hit, BarHit::Start | BarHit::Search | BarHit::Task(_)) && full.is_some();
             let r = match hit {
-                BarHit::Battery | BarHit::Clock => cell.inset(WIDE_INSET),
+                BarHit::Battery if !vertical => wide_highlight(cell, self.side, HIGHLIGHT),
+                BarHit::Battery | BarHit::Clock => wide_highlight(cell, self.side, self.thick - 2.0 * WIDE_INSET),
                 _ => highlight_rect(cell, self.side, if grows { 1.0 + GROWTH } else { 1.0 }),
             };
             RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
@@ -575,7 +594,7 @@ impl Bar {
     /// Where a part is on screen (physical px).
     pub fn part_on_screen(&self, part: BarHit) -> Option<RectI> {
         let (r, _) = self.hits.iter().find(|(_, h)| *h == part)?;
-        Some(cell_on_screen(self.rect, *r, self.monitor.scale))
+        Some(cell_on_screen(self.laid, *r, self.monitor.scale))
     }
 
     /// How many apps have a button; the rest are under "more".
@@ -794,6 +813,22 @@ fn highlight_rect(cell: RectF, side: Side, zoom: f32) -> RectF {
     centred(cell, size.min(across - 2.0 * HIGHLIGHT_EDGE))
 }
 
+/// The highlight of a part that is longer than its neighbours: nearly the
+/// cell's whole length, but only `thick` across, however much the dock swells.
+fn wide_highlight(cell: RectF, side: Side, thick: f32) -> RectF {
+    if side.is_vertical() {
+        RectF { x: cell.x + (cell.w - thick) / 2.0, y: cell.y + WIDE_INSET, w: thick, h: cell.h - 2.0 * WIDE_INSET }
+    } else {
+        RectF { x: cell.x + WIDE_INSET, y: cell.y + (cell.h - thick) / 2.0, w: cell.w - 2.0 * WIDE_INSET, h: thick }
+    }
+}
+
+/// The battery's icon and the start of its percentage, centred together.
+fn battery_spots(cell: RectF, text_w: f32) -> (RectF, f32) {
+    let x = cell.x + (cell.w - BATTERY_ICON - BATTERY_GAP - text_w) / 2.0;
+    (RectF { x, w: BATTERY_ICON, ..cell }, x + BATTERY_ICON + BATTERY_GAP)
+}
+
 /// The running pill: centred along the cell, midway between the screen-edge
 /// side and the highlight; longer for the app in front.
 fn pill_rect(cell: RectF, side: Side, active: bool, zoom: f32) -> RectF {
@@ -842,9 +877,9 @@ fn battery(p: &mut Painter, cell: RectF, (pct, charging): (u8, bool), theme: &Th
         p.text(&label, RectF { y: mid, h: LINE_H, ..cell }, &st);
     } else {
         let st = TextStyle { size: TEXT_SIZE, color: theme.text, align: Align::Left, ..TextStyle::default() };
-        p.icon(glyph, RectF { w: BATTERY_ICON_W, ..cell }, BATTERY_ICON, theme.text);
-        let x = cell.x + BATTERY_ICON_W;
-        p.text(&label, RectF { x, y: mid - LINE_H / 2.0, w: cell.w - BATTERY_ICON_W, h: LINE_H }, &st);
+        let (icon, x) = battery_spots(cell, p.text_width(&label, &st));
+        p.icon(glyph, icon, BATTERY_ICON, theme.text);
+        p.text(&label, RectF { x, y: mid - LINE_H / 2.0, w: cell.x + cell.w - x, h: LINE_H }, &st);
     }
 }
 
@@ -956,6 +991,27 @@ mod tests {
         }
         // Narrow tray cells keep a gap between neighbours.
         assert_eq!(highlight_rect(RectF { x: 0.0, y: 0.0, w: 40.0, h: 30.0 }, Side::Left, 1.0).w, 26.0);
+    }
+
+    #[test]
+    fn the_battery_sits_in_the_middle_of_its_highlight() {
+        for thick in [32.0, 36.0, 48.0, 72.0] {
+            let swollen = thick + Lens::full(0.0).swell();
+            let cell = RectF { x: 100.0, y: 0.0, w: super::super::layout::BATTERY_LEN, h: swollen };
+            let hl = wide_highlight(cell, Side::Bottom, HIGHLIGHT);
+            // As tall as the arrow's and the microphone's, at the same height.
+            let next = highlight_rect(RectF { w: 36.0, ..cell }, Side::Bottom, 1.0);
+            assert_eq!((hl.y, hl.h), (next.y, next.h), "{thick}");
+            // "7%", "78%", "100%".
+            for text_w in [17.0, 24.0, 31.0] {
+                let (icon, text) = battery_spots(cell, text_w);
+                let (before, after) = (icon.x - hl.x, hl.x + hl.w - text - text_w);
+                assert!((before - after).abs() < 0.01 && before >= 3.0, "{thick} {text_w}: {before} {after}");
+            }
+        }
+        // On a dock at the side the highlight doesn't swell either.
+        let cell = RectF { x: 0.0, y: 100.0, w: 46.0, h: 40.0 };
+        assert_eq!(wide_highlight(cell, Side::Left, 30.0), RectF { x: 8.0, y: 103.0, w: 30.0, h: 34.0 });
     }
 
     #[test]

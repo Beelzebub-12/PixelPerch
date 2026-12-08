@@ -119,6 +119,21 @@ pub fn flyout_rect(anchor: RectI, w: i32, h: i32, monitor: RectI, gap: i32, side
     RectI { left, top, right: left + w, bottom: top + h }
 }
 
+/// A popup that belongs to one button (its label, its previews): next to it
+/// as `flyout_rect`, but centred on it along the dock, `gap` from the screen's
+/// ends.
+pub fn beside(anchor: RectI, w: i32, h: i32, screen: RectI, gap: i32, side: Side) -> RectI {
+    let mid = if side.is_vertical() {
+        let y = (anchor.top + anchor.bottom + h) / 2;
+        RectI { top: y, bottom: y, ..anchor }
+    } else {
+        let x = (anchor.left + anchor.right + w) / 2;
+        RectI { left: x, right: x, ..anchor }
+    };
+    let inner = RectI { left: screen.left + gap, top: screen.top + gap, right: screen.right - gap, bottom: screen.bottom - gap };
+    flyout_rect(mid, w, h, inner, gap, side)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +193,19 @@ mod tests {
         let mon = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
         let anchor = RectI { left: 0, top: 900, right: 60, bottom: 1000 };
         assert_eq!(flyout_rect(anchor, 400, 300, mon, 12, Side::Left), RectI { left: 72, top: 700, right: 472, bottom: 1000 });
+    }
+
+    #[test]
+    fn a_buttons_popup_is_centred_on_it_and_stays_on_screen() {
+        const SCREEN: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let button = RectI { left: 0, top: 500, right: 45, bottom: 545 };
+        let r = beside(button, 280, 200, SCREEN, 10, Side::Left);
+        assert_eq!((r.left, (r.top + r.bottom) / 2), (55, 522));
+        let low = RectI { top: 1030, bottom: 1075, ..button };
+        assert_eq!(beside(low, 280, 200, SCREEN, 10, Side::Left).bottom, 1070);
+        let below = RectI { left: 900, top: 1035, right: 945, bottom: 1080 };
+        let r = beside(below, 280, 200, SCREEN, 10, Side::Bottom);
+        assert_eq!((r.bottom, (r.left + r.right) / 2), (1025, 922));
     }
 
     #[test]

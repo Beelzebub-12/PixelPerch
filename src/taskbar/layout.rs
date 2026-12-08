@@ -16,7 +16,7 @@ pub const DIVIDER: f32 = 13.0;
 pub const CHEVRON_W: f32 = 26.0;
 pub const TRAY_W: f32 = 30.0;
 /// Battery icon and percentage, side by side (stacked on a vertical dock).
-pub const BATTERY_LEN: f32 = 56.0;
+pub const BATTERY_LEN: f32 = 62.0;
 pub const BATTERY_LEN_V: f32 = 40.0;
 /// Time over date (the short two-line clock on a vertical dock).
 pub const CLOCK_LEN: f32 = 74.0;
@@ -131,15 +131,15 @@ mod tests {
     fn dock_is_as_long_as_its_contents() {
         let all = Contents { search: false, tasks: 3, tray: 1, chevron: true, mic: true, battery: true, clock: true };
         let p = layout_dock(48.0, 1536.0, false, all);
-        assert_eq!(p.len, 385.0);
-        assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 114.0, 150.0, Some(305.0)));
+        assert_eq!(p.len, 391.0);
+        assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 114.0, 150.0, Some(311.0)));
         // The microphone sits between the tray icons and the battery.
         assert_eq!(p.mic.map(|m| (m.x, m.w)), Some((219.0, TRAY_W)));
         // Without the clock it ends after the battery.
         let p = layout_dock(48.0, 1536.0, false, Contents { clock: false, ..all });
-        assert_eq!((p.len, p.clock), (311.0, None));
+        assert_eq!((p.len, p.clock), (317.0, None));
         let p = layout_dock(48.0, 1536.0, false, Contents { mic: false, ..all });
-        assert_eq!((p.len, p.mic), (355.0, None));
+        assert_eq!((p.len, p.mic), (361.0, None));
     }
 
     #[test]

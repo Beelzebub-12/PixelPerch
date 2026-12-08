@@ -170,6 +170,8 @@ struct Host {
     bars: Vec<Bar>,
     /// What to put back in Windows (Real mode, once Windows' bar is hidden).
     marker: Option<Marker>,
+    /// Keeps Windows' taskbar hidden meanwhile.
+    keeper: Option<explorer::Keeper>,
     watchdog: Option<Watchdog>,
     /// Windows' main taskbar window as last hidden: another one means
     /// Explorer restarted.
@@ -376,6 +378,7 @@ impl Host {
             text: TextCache::default(),
             bars: Vec::new(),
             marker: None,
+            keeper: None,
             watchdog: None,
             explorer: None,
             explorer_looks: 0,
@@ -407,6 +410,8 @@ impl Host {
             // something outside this process can put it back.
             h.watchdog = watchdog::spawn().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
             h.marker = explorer::hide().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
+            // Only with a marker: without one nothing could bring it back.
+            h.keeper = h.marker.and_then(|_| explorer::Keeper::start());
         }
         h.explorer = explorer::explorer_main_tray().map(|t| t.0 as isize);
         h.add_bars(geometry::wanted_monitors(&monitors::enumerate(), h.cfg.monitors));
@@ -509,10 +514,9 @@ impl Host {
             self.explorer = now;
             self.explorer_looks = EXPLORER_LOOKS;
             // The marker on disk still says what to put back.
-            if self.mode == Mode::Real
-                && let Err(e) = explorer::hide()
-            {
-                log::debug(&format!("taskbar: {e}"));
+            if self.mode == Mode::Real {
+                let hidden = explorer::hide().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
+                self.keeper = hidden.and_then(|_| explorer::Keeper::start());
             }
             if let Some(t) = &self.tray {
                 t.ensure_first();
@@ -661,6 +665,7 @@ impl Host {
         let front = winwatch::foreground();
         if front != self.front {
             self.front = front;
+            self.bars.iter().for_each(Bar::raise_strip);
             self.recheck_tray_settings();
         }
     }
@@ -1041,6 +1046,7 @@ impl Drop for Host {
             SHELL_MSG.set(0);
         }
         self.bars.clear();
+        self.keeper = None;
         if self.mode == Mode::Real
             && let Some(m) = self.marker.take().or_else(explorer::read_marker)
         {

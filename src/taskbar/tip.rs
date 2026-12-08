@@ -129,7 +129,7 @@ impl TipWindow {
             })?;
             let w = px(widest.ceil() + 2.0 * PAD_X).min(max_w);
             visual.set_shape(Vector2 { x: w as f32, y: h as f32 }, Vector2 { x: 0.0, y: 0.0 }, RADIUS * s, None, 0.0, false)?;
-            let r = geometry::flyout_rect(anchor, w, h, mon.rect, px(GAP), side);
+            let r = geometry::beside(anchor, w, h, mon.rect, px(GAP), side);
             let (ox, oy) = pop_origin(r, anchor);
             visual.pop(Vector2 { x: ox, y: oy }, true)?;
             unsafe {

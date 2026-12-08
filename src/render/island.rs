@@ -20,7 +20,7 @@ use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionDrawingSurface, CompositionRoundedRectangleGeometry,
-    CompositionStretch, ContainerVisual, SpriteVisual,
+    CompositionStretch, Compositor, ContainerVisual, SpriteVisual, Vector2KeyFrameAnimation, Vector3KeyFrameAnimation,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -70,20 +70,28 @@ const HIGHLIGHT_FADE_MS: i64 = 120;
 const POP_SCALE: f32 = 0.92;
 const POP_IN_MS: i64 = 140;
 const POP_OUT_MS: i64 = 120;
+/// The shortest an animation can be.
+const AT_ONCE: TimeSpan = TimeSpan { duration: 10_000 };
 /// A sliding dock's fade.
 const SLIDE_FADE_MS: i64 = 200;
 
-/// Sets a property that a spring may still be moving. Setting the very value
-/// the spring is heading for stops it but leaves the property wherever it
-/// had got to; coming from another value, the last one set always holds.
-fn put2(v: Vector2, set: impl Fn(Vector2) -> Result<()>) -> Result<()> {
-    set(Vector2 { x: v.x + 1.0, y: v.y + 1.0 })?;
-    set(v)
+/// Puts a property somewhere at once. Setting it plainly is ignored while a
+/// spring still moves it, even after `StopAnimation`: it stays wherever the
+/// spring had taken it. An animation that stands still takes over for sure.
+fn at_once2(c: &Compositor, v: Vector2) -> Result<Vector2KeyFrameAnimation> {
+    let a = c.CreateVector2KeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, v)?;
+    a.InsertKeyFrame(1.0, v)?;
+    a.SetDuration(AT_ONCE)?;
+    Ok(a)
 }
 
-fn put3(v: Vector3, set: impl Fn(Vector3) -> Result<()>) -> Result<()> {
-    set(Vector3 { x: v.x + 1.0, y: v.y + 1.0, z: v.z })?;
-    set(v)
+fn at_once3(c: &Compositor, v: Vector3) -> Result<Vector3KeyFrameAnimation> {
+    let a = c.CreateVector3KeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, v)?;
+    a.InsertKeyFrame(1.0, v)?;
+    a.SetDuration(AT_ONCE)?;
+    Ok(a)
 }
 
 fn spring2(c: &windows::UI::Composition::Compositor, v: Vector2) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
@@ -241,15 +249,15 @@ impl IslandVisual {
         let (geo_off, geo_size) = body_clip(hang, size, radius, shoulder);
         let sh = if hang.is_some() { shoulder } else { 0.0 };
         self.shoulders.set_size(hang.unwrap_or(Edge::Top), sh)?;
+        let c = &self.dev_compositor;
         if !animate {
-            put2(size, |v| self.island.SetSize(v))?;
-            put3(off3, |v| self.island.SetOffset(v))?;
-            put2(geo_off, |v| self.geometry.SetOffset(v))?;
-            put2(geo_size, |v| self.geometry.SetSize(v))?;
-            return put2(r, |v| self.geometry.SetCornerRadius(v));
+            self.island.StartAnimation(&HSTRING::from("Size"), &at_once2(c, size)?)?;
+            self.island.StartAnimation(&HSTRING::from("Offset"), &at_once3(c, off3)?)?;
+            self.geometry.StartAnimation(&HSTRING::from("Size"), &at_once2(c, geo_size)?)?;
+            self.geometry.StartAnimation(&HSTRING::from("Offset"), &at_once2(c, geo_off)?)?;
+            return self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &at_once2(c, r)?);
         }
 
-        let c = &self.dev_compositor;
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
         self.island.StartAnimation(&HSTRING::from("Size"), &spring2(c, size)?)?;
         self.island.StartAnimation(&HSTRING::from("Offset"), &spring3(c, off3)?)?;
@@ -288,8 +296,8 @@ impl IslandVisual {
             self.hl.StartAnimation(&HSTRING::from("Offset"), &spring3(c, off)?)?;
             self.hl.StartAnimation(&HSTRING::from("Size"), &spring2(c, size)?)?;
         } else {
-            put3(off, |v| self.hl.SetOffset(v))?;
-            put2(size, |v| self.hl.SetSize(v))?;
+            self.hl.StartAnimation(&HSTRING::from("Offset"), &at_once3(c, off)?)?;
+            self.hl.StartAnimation(&HSTRING::from("Size"), &at_once2(c, size)?)?;
             self.hl.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 1.0, HIGHLIGHT_FADE_MS)?)?;
             self.hl_on = true;
         }
@@ -406,5 +414,176 @@ impl IslandVisual {
 
     pub fn content_surface(&self) -> &CompositionDrawingSurface {
         &self.surface
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{RectF, RectI};
+    use std::time::{Duration, Instant};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::w;
+
+    const W: i32 = 420;
+    const H: i32 = 60;
+
+    /// Lets the compositor work for `ms`.
+    fn wait(ms: u64) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            unsafe {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The box around everything red in the window.
+    fn red(at: RectI) -> Option<(i32, i32, i32, i32)> {
+        let shot = crate::tools::capture::grab(at).unwrap();
+        let mut b: Option<(i32, i32, i32, i32)> = None;
+        for (k, p) in shot.px.chunks_exact(4).enumerate() {
+            if p[2] > 200 && p[1] < 60 && p[0] < 60 {
+                let (x, y) = (k as i32 % W, k as i32 / W);
+                b = Some(b.map_or((x, y, x + 1, y + 1), |b| (b.0.min(x), b.1.min(y), b.2.max(x + 1), b.3.max(y + 1))));
+            }
+        }
+        b
+    }
+
+    /// A small black window with nothing in it, in the corner of the screen.
+    struct Stage {
+        dev: RenderDevice,
+        hwnd: HWND,
+        at: RectI,
+        _queue: windows::System::DispatcherQueueController,
+    }
+
+    impl Stage {
+        fn new() -> (Stage, IslandVisual) {
+            let _queue = crate::ui_thread().unwrap();
+            let dev = RenderDevice::new().unwrap();
+            let at = RectI { left: 40, top: 200, right: 40 + W, bottom: 200 + H };
+            let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+            let hwnd =
+                unsafe { CreateWindowExW(ex, w!("Static"), w!("PixelPerch test"), WS_POPUP, at.left, at.top, W, H, None, None, None, None).unwrap() };
+            let mut v = IslandVisual::new(&dev, hwnd).unwrap();
+            v.resize_content(&dev, W as f32, H as f32).unwrap();
+            unsafe {
+                SetWindowPos(hwnd, Some(HWND_TOPMOST), at.left, at.top, W, H, SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
+            }
+            (Stage { dev, hwnd, at, _queue }, v)
+        }
+    }
+
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
+    }
+
+    fn solid(c: Rgba) -> Theme {
+        Theme { backdrop: Backdrop::Solid, tint: c, ..Theme::default() }
+    }
+
+    const RED: Rgba = Rgba(255, 0, 0, 255);
+
+    #[test]
+    #[ignore = "shows a window and reads its pixels"]
+    fn live_highlight_is_where_it_was_put() {
+        let (stage, mut v) = Stage::new();
+        v.set_theme(&solid(Rgba(0, 0, 0, 255))).unwrap();
+        v.set_shape(Vector2 { x: W as f32, y: H as f32 }, Vector2 { x: 0.0, y: 0.0 }, 0.0, None, 0.0, false).unwrap();
+        let mut show = |r: Option<(f32, f32, f32)>, ms: u64| {
+            v.set_highlight(r.map(|(x, y, side)| RectF { x, y, w: side, h: side }), 8.0, RED).unwrap();
+            wait(ms);
+        };
+        let mut wrong = Vec::new();
+        // On one button, on to the next, off it for a moment, on a third.
+        for (rest, gap) in [(0, 0), (0, 30), (0, 125), (130, 0), (130, 30), (130, 125), (400, 0), (400, 125)] {
+            show(Some((20.0, 4.0, 48.0)), 300);
+            show(Some((100.0, 4.0, 48.0)), rest);
+            show(None, gap);
+            show(Some((170.0, 12.0, 34.0)), 450);
+            let seen = red(stage.at);
+            if seen != Some((170, 12, 204, 46)) {
+                wrong.push((rest, gap, seen));
+            }
+            show(None, 150);
+        }
+        assert!(wrong.is_empty(), "(rested, gap, seen): {wrong:?}");
+    }
+
+    /// The pointer going along the dock a hundred times at each speed. Takes
+    /// six minutes.
+    #[test]
+    #[ignore = "shows a window and reads its pixels"]
+    fn live_highlight_follows_the_pointer_at_every_speed() {
+        let (stage, mut v) = Stage::new();
+        v.set_theme(&solid(Rgba(0, 0, 0, 255))).unwrap();
+        v.set_shape(Vector2 { x: W as f32, y: H as f32 }, Vector2 { x: 0.0, y: 0.0 }, 0.0, None, 0.0, false).unwrap();
+        // Xorshift: the same moves every time.
+        let mut seed = 0x2545_F491u32;
+        let mut pick = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let mut wrong = Vec::new();
+        // How long it stays on a button, or between two (ms).
+        let speeds = [("fast", 0, 60, 12), ("medium", 60, 190, 6), ("slow", 250, 650, 3)];
+        for (speed, least, more, steps) in speeds.iter().flat_map(|s| std::iter::repeat_n(*s, 100)) {
+            let mut last = None;
+            for _ in 0..2 + pick(steps) {
+                last = (pick(4) > 0).then(|| {
+                    let (k, side) = (pick(8) as i32, if pick(2) == 0 { 34 } else { 48 });
+                    (10 + k * 50, (H - side) / 2, side)
+                });
+                v.set_highlight(last.map(|(x, y, s)| RectF { x: x as f32, y: y as f32, w: s as f32, h: s as f32 }), 8.0, RED).unwrap();
+                wait(u64::from(least + pick(more)));
+            }
+            wait(500);
+            let seen = red(stage.at);
+            if seen != last.map(|(x, y, s)| (x, y, x + s, y + s)) {
+                wrong.push((speed, last, seen));
+            }
+        }
+        assert!(wrong.is_empty(), "(speed, wanted, seen): {wrong:?}");
+    }
+
+    #[test]
+    #[ignore = "shows a window and reads its pixels"]
+    fn live_shape_is_where_it_was_put() {
+        let (stage, mut v) = Stage::new();
+        v.set_theme(&solid(RED)).unwrap();
+        let mut shape = |x: f32, y: f32, w: f32, h: f32, animate: bool, ms: u64| {
+            v.set_shape(Vector2 { x: w, y: h }, Vector2 { x, y }, 0.0, None, 0.0, animate).unwrap();
+            wait(ms);
+        };
+        let mut wrong = Vec::new();
+        for gap in [0, 30, 125, 300, 600] {
+            shape(20.0, 4.0, 100.0, 40.0, false, 100);
+            shape(120.0, 4.0, 140.0, 40.0, true, gap);
+            shape(200.0, 14.0, 90.0, 36.0, false, 450);
+            let seen = red(stage.at);
+            if seen != Some((200, 14, 290, 50)) {
+                wrong.push((gap, seen));
+            }
+            // To the very place a spring is heading for.
+            shape(60.0, 8.0, 120.0, 30.0, true, gap);
+            shape(60.0, 8.0, 120.0, 30.0, false, 450);
+            let seen = red(stage.at);
+            if seen != Some((60, 8, 180, 38)) {
+                wrong.push((gap, seen));
+            }
+        }
+        assert!(wrong.is_empty(), "(gap, seen): {wrong:?}");
     }
 }

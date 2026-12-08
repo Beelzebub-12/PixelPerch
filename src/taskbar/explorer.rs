@@ -9,14 +9,16 @@
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow,
+    EVENT_OBJECT_SHOW, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow,
+    WINEVENT_OUTOFCONTEXT,
 };
 use windows::core::{PCWSTR, w};
 
 use super::geometry::{Side, side_from_abe};
-use super::workarea;
+use super::{winwatch, workarea};
 use crate::layout::RectI;
 use crate::log;
 
@@ -175,6 +177,51 @@ pub fn rehide() {
     }
 }
 
+/// Whether a window of that class is a taskbar of Windows'.
+fn is_tray_class(class: &str) -> bool {
+    matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// Hides Windows' taskbar the moment Explorer shows it, for as long as this
+/// lives: Explorer does so on its own now and then (an app asking for
+/// attention, a screen coming or going), without any window coming to the
+/// front, and its bar would stay beside ours until the next click.
+pub struct Keeper(HWINEVENTHOOK);
+
+impl Keeper {
+    /// Watches the Explorer that runs now; `None` without one.
+    pub fn start() -> Option<Keeper> {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(explorer_main_tray()?, Some(&mut pid));
+            // 0 would mean every process.
+            if pid == 0 {
+                return None;
+            }
+            let hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), pid, 0, WINEVENT_OUTOFCONTEXT);
+            (!hook.is_invalid()).then_some(Keeper(hook))
+        }
+    }
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnhookWinEvent(self.0);
+        }
+    }
+}
+
+unsafe extern "system" fn on_show(_hook: HWINEVENTHOOK, _event: u32, hwnd: HWND, object: i32, child: i32, _thread: u32, _time: u32) {
+    if object == OBJID_WINDOW.0 && child == 0 && is_tray_class(&winwatch::class_of(hwnd)) {
+        // Not `ShowWindowAsync`: a hide still on its way could overtake
+        // `restore`.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
 /// Shows Windows' taskbar again with its original auto-hide setting and
 /// removes the marker. `docks`: the strips our docks held.
 pub fn restore(m: &Marker, docks: &[RectI]) {
@@ -208,6 +255,15 @@ mod tests {
     fn marker_round_trips() {
         for v in [true, false] {
             assert_eq!(Marker::parse(&Marker { autohide_was: v }.to_text()), Some(Marker { autohide_was: v }));
+        }
+    }
+
+    #[test]
+    fn only_windows_taskbars_are_kept_hidden() {
+        assert!(is_tray_class("Shell_TrayWnd") && is_tray_class("Shell_SecondaryTrayWnd"));
+        // The desktop, File Explorer, Start's and Alt+Tab's window.
+        for other in ["Progman", "WorkerW", "CabinetWClass", "XamlExplorerHostIslandWindow", ""] {
+            assert!(!is_tray_class(other), "{other}");
         }
     }
 

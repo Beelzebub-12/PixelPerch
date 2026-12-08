@@ -113,13 +113,15 @@ impl Hiding {
 }
 
 /// The strip of a tucked dock's window (physical px): `t` thick, against the
-/// screen's edge, as long as the dock.
+/// screen's edge. At the bottom it is the whole edge, as with Windows' own
+/// taskbar; at the others it is only as long as the dock, as windows have
+/// their close button and tabs in the corners there.
 pub fn strip_rect(dock: RectI, screen: RectI, t: i32, side: Side) -> RectI {
     match side {
         Side::Left => RectI { left: screen.left, right: screen.left + t, ..dock },
         Side::Right => RectI { left: screen.right - t, right: screen.right, ..dock },
         Side::Top => RectI { top: screen.top, bottom: screen.top + t, ..dock },
-        Side::Bottom => RectI { top: screen.bottom - t, bottom: screen.bottom, ..dock },
+        Side::Bottom => RectI { top: screen.bottom - t, ..screen },
     }
 }
 
@@ -223,7 +225,7 @@ mod tests {
         let right = RectI { left: 1860, top: 310, right: 1910, bottom: 770 };
         assert_eq!(strip_rect(right, SCREEN, 2, Side::Right), RectI { left: 1918, right: 1920, ..right });
         let bottom = RectI { left: 700, top: 1030, right: 1200, bottom: 1080 };
-        assert_eq!(strip_rect(bottom, SCREEN, 2, Side::Bottom), RectI { top: 1078, ..bottom });
+        assert_eq!(strip_rect(bottom, SCREEN, 2, Side::Bottom), RectI { top: 1078, ..SCREEN });
         let top = RectI { left: 700, top: 0, right: 1200, bottom: 50 };
         assert_eq!(strip_rect(top, SCREEN, 2, Side::Top), RectI { bottom: 2, ..top });
     }

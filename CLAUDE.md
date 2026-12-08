@@ -91,7 +91,11 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   windows are hidden. What it was before goes into `data\taskbar-hidden.txt`
   *first*, so every way out can restore it: quitting, the next start, and the
   watchdog (`--watchdog <pid>`, a second copy of the exe that waits for the
-  first to end). Never change this order.
+  first to end). Never change this order. Explorer shows its bar again whenever
+  it likes, so a hook (`Keeper`) hides it at once; it must end before `restore`.
+- **Calling a tucked dock** (`tuck.rs`, `hide.rs`): its window is then a strip of
+  2 px, at the bottom along the whole edge. The time runs from the first touch,
+  never from the last move.
 - **Space for maximised windows** (`workarea.rs`): set without announcing it.
   Explorer puts its own value back whenever it hears of a change, and the two
   would argue for ever.
@@ -281,6 +285,10 @@ When trying things in the running app on somebody's PC:
 
 ## Pitfalls that cost time before
 
+- Setting a composition property plainly is ignored while a spring still runs on
+  it (nearly a second), even after `StopAnimation`. Put things in place with
+  `at_once2`/`at_once3` (`render/island.rs`). The ignored `live_highlight_*` and
+  `live_shape_*` tests there show a small window and read its pixels.
 - A popup pushed while the island is open, hidden or paused is dropped. One that
   must be seen says so in `PopupKind::can_wait` and is shown afterwards.
 - A character outside the basic plane (an emoji) comes as two `WM_CHAR`s;

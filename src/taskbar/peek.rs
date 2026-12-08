@@ -206,7 +206,7 @@ impl Peek {
         let s = of.monitor.scale;
         let (cards, size) = cards(of.windows.len(), of.side.is_vertical());
         let (w, h) = ((size.0 * s).round() as i32, (size.1 * s).round() as i32);
-        let rect = beside(of.anchor, w, h, of.monitor.rect, (DOCK_GAP * s).round() as i32, of.side);
+        let rect = geometry::beside(of.anchor, w, h, of.monitor.rect, (DOCK_GAP * s).round() as i32, of.side);
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let hwnd = unsafe {
             CreateWindowExW(ex, CLASS, w!("PixelPerch previews"), WS_POPUP, rect.left, rect.top, w, h, None, None, Some(GetModuleHandleW(None)?.into()), None)?
@@ -320,18 +320,6 @@ impl Drop for Peek {
     }
 }
 
-/// The popup's place: centred on its button along the dock, kept on screen.
-fn beside(anchor: RectI, w: i32, h: i32, screen: RectI, gap: i32, side: Side) -> RectI {
-    let mid = if side.is_vertical() {
-        let y = (anchor.top + anchor.bottom + h) / 2;
-        RectI { top: y, bottom: y, ..anchor }
-    } else {
-        let x = (anchor.left + anchor.right + w) / 2;
-        RectI { left: x, right: x, ..anchor }
-    };
-    geometry::flyout_rect(mid, w, h, RectI { left: screen.left + gap, top: screen.top + gap, right: screen.right - gap, bottom: screen.bottom - gap }, gap, side)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,17 +361,5 @@ mod tests {
         let (x, y) = mid(c[0].picture);
         assert_eq!(hit(&c, x, y), Some(PeekHit::Open(0)));
         assert_eq!(hit(&c, 1.0, 1.0), None);
-    }
-
-    #[test]
-    fn it_opens_level_with_its_button_and_stays_on_screen() {
-        let button = RectI { left: 0, top: 500, right: 45, bottom: 545 };
-        let r = beside(button, 280, 200, SCREEN, 10, Side::Left);
-        assert_eq!((r.left, (r.top + r.bottom) / 2), (55, 522));
-        let low = RectI { top: 1030, bottom: 1075, ..button };
-        assert_eq!(beside(low, 280, 200, SCREEN, 10, Side::Left).bottom, 1070);
-        let below = RectI { left: 900, top: 1035, right: 945, bottom: 1080 };
-        let r = beside(below, 280, 200, SCREEN, 10, Side::Bottom);
-        assert_eq!((r.bottom, (r.left + r.right) / 2), (1025, 922));
     }
 }
