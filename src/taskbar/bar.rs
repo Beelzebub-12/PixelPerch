@@ -292,6 +292,14 @@ fn rest_swell() -> f32 {
     Lens::full(0.0).swell()
 }
 
+/// How much more the dock grows under the pointer (DIP), fully in.
+const BUMP: f32 = 4.0;
+
+/// The dock's bump for `lens`, in step with its effect.
+fn bump(lens: &Lens) -> f32 {
+    BUMP * lens.swell() / Lens::full(0.0).swell()
+}
+
 /// Whether the dock, gone down to `dock`, stays in its `window`: moving a
 /// window and the glass's new place inside it reach the screen a frame
 /// apart, and the dock jumped.
@@ -575,10 +583,10 @@ impl Bar {
             clock: scene.clock.is_some(),
             desktop: scene.desktop,
         };
-        let swell = rest_swell();
+        let swell = rest_swell() + bump(&self.lens);
         let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W * self.icons);
         let dock = self.dock_for(parts.len, swell);
-        let rest = dock;
+        let rest = self.dock_for(parts.len, rest_swell());
         self.rest = Some(rest);
         let swollen = !self.lens.at_rest() || self.dock.is_some_and(|d| across(d, vertical) != across(rest, vertical));
         let res = if swollen { self.swell_to(dock, parts.len) } else { self.spring_to(dock) };
@@ -599,7 +607,7 @@ impl Bar {
         if self.lens.at_rest() {
             return self.settle(dock);
         }
-        let window = self.dock_for(len, Lens::full(0.0).swell());
+        let window = self.dock_for(len, rest_swell() + BUMP);
         self.dock = Some(dock);
         self.shrinking = false;
         if self.rect != window {
@@ -635,7 +643,7 @@ impl Bar {
         let s = self.monitor.scale;
         let vertical = self.side.is_vertical();
         // It glides straight to the size its icon is growing to.
-        let full = self.lens.on.then(|| self.thick + Lens::full(0.0).swell());
+        let full = self.lens.on.then(|| self.thick + rest_swell() + BUMP);
         let cell = part.and_then(|hv| self.hits.iter().find(|(_, h)| *h == hv)).map(|(r, hit)| {
             let cell = match full {
                 Some(t) if vertical => RectF { x: 0.0, w: t, ..*r },

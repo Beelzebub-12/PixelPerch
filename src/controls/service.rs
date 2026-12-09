@@ -16,7 +16,7 @@ use super::radios::{Kind, Radios};
 use super::access::{self, AccessItem, AccessState};
 use super::bluetooth::{self, BtDevice};
 use super::project::{self, ProjectMode};
-use super::wifi::{NEEDS_PASSWORD, Wifi, WifiNet};
+use super::wifi::{LOCATION_OFF, NEEDS_PASSWORD, Wifi, WifiNet};
 use super::{network, nightlight, radios, system};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
@@ -123,6 +123,9 @@ pub fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
 /// While the tab is open, state is re-read this often so changes made
 /// elsewhere (the keyboard, Windows quick settings) show up.
 const REFRESH_MS: u64 = 2000;
+/// How often, and how far apart, a Wi-Fi list that fails is asked again.
+const WIFI_TRIES: u32 = 6;
+const WIFI_RETRY_MS: u64 = 1000;
 /// While Windows is still busy with a list.
 const WAITING_MS: u64 = 250;
 /// Windows usually has a list at once.
@@ -261,7 +264,7 @@ impl Devices {
                     if scan {
                         w.scan();
                     }
-                    List::Wifi(w.networks())
+                    List::Wifi(read_again(|| w.networks(), WIFI_TRIES, Duration::from_millis(WIFI_RETRY_MS)))
                 }))
             }
             DetailKind::Bluetooth => Some(Box::new(|| {
@@ -520,13 +523,59 @@ fn read(d: &mut Devices, answered: u64, error: Option<String>) -> ControlsState 
         list_ready: d.list_ready,
         list_slow: d.list_slow,
         answered,
-        error: error.or_else(|| d.list_error.clone()),
+        error: error.or_else(|| list_error_shown(d.list_error.clone(), wifi)),
     }
+}
+
+/// Reads with `read` until it works, at most `tries` times `wait` apart:
+/// just after Wi-Fi is turned on Windows can't list networks for a moment.
+/// Location being off is no such moment.
+fn read_again<T>(mut read: impl FnMut() -> Result<T, String>, tries: u32, wait: Duration) -> Result<T, String> {
+    let mut got = read();
+    for _ in 1..tries {
+        match &got {
+            Err(e) if e != LOCATION_OFF => std::thread::sleep(wait),
+            _ => break,
+        }
+        got = read();
+    }
+    got
+}
+
+/// The Wi-Fi list's error, unless Wi-Fi is off: then Windows can't list
+/// networks, and the page already says the radio is off.
+fn list_error_shown(err: Option<String>, wifi: Option<bool>) -> Option<String> {
+    err.filter(|_| wifi != Some(false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wifi_list_that_fails_at_first_is_asked_again() {
+        let mut calls = 0;
+        let got = read_again(|| { calls += 1; if calls < 3 { Err("not yet".to_string()) } else { Ok(7) } }, 5, Duration::ZERO);
+        assert_eq!((got, calls), (Ok(7), 3));
+    }
+
+    #[test]
+    fn a_wifi_list_gives_up_after_its_tries_or_at_once_when_location_is_off() {
+        let mut calls = 0;
+        let got: Result<u8, String> = read_again(|| { calls += 1; Err("no".to_string()) }, 4, Duration::ZERO);
+        assert_eq!((got, calls), (Err("no".to_string()), 4));
+        let mut calls = 0;
+        let got: Result<u8, String> = read_again(|| { calls += 1; Err(LOCATION_OFF.to_string()) }, 4, Duration::ZERO);
+        assert_eq!((got, calls), (Err(LOCATION_OFF.to_string()), 1));
+    }
+
+    #[test]
+    fn no_list_error_shows_while_wifi_is_off() {
+        let e = Some("Windows couldn't list Wi-Fi networks".to_string());
+        assert_eq!(list_error_shown(e.clone(), Some(false)), None);
+        assert_eq!(list_error_shown(e.clone(), Some(true)), e);
+        assert_eq!(list_error_shown(e.clone(), None), e);
+    }
 
     /// The Bluetooth page as the island opens it, all of the service
     /// running. Counts only.
