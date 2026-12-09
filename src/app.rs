@@ -1092,7 +1092,7 @@ impl App {
 
     /// Tints the island with the playing music's colour, or stops.
     fn follow_music_colour(&mut self, live: Option<crate::config::Rgba>) {
-        let want = live.filter(|_| self.cfg.current.music.tint);
+        let want = music_colour(live, self.cfg.current.music.tint, self.size);
         if want != self.tinted {
             self.tinted = want;
             self.set_island_theme();
@@ -1732,10 +1732,27 @@ fn controls_action(notch_can: bool) -> ControlsAction {
     if notch_can { ControlsAction::Notch } else { ControlsAction::WindowsQuickSettings }
 }
 
+/// The music's colour the island takes (`[music] tint`): closed only, so
+/// the open island's text stays easy to read whatever the colour.
+fn music_colour(live: Option<crate::config::Rgba>, on: bool, size: SizeClass) -> Option<crate::config::Rgba> {
+    live.filter(|_| on && size != SizeClass::Expanded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Rgba;
+
+    #[test]
+    fn the_music_colour_is_on_the_closed_island_only() {
+        let c = Some(Rgba(250, 250, 250, 255));
+        for size in [SizeClass::Slim, SizeClass::Idle, SizeClass::Collapsed, SizeClass::Level, SizeClass::Popup] {
+            assert_eq!(music_colour(c, true, size), c, "{size:?}");
+        }
+        assert_eq!(music_colour(c, true, SizeClass::Expanded), None, "open, the text must stay easy to read");
+        assert_eq!(music_colour(c, false, SizeClass::Collapsed), None, "not chosen");
+        assert_eq!(music_colour(None, true, SizeClass::Collapsed), None);
+    }
 
     #[test]
     fn notch_opened_from_the_dock_waits_for_the_pointer() {

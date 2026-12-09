@@ -17,7 +17,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::core::Result;
 
-use super::timeline::{SessionState, art_retry_due, pick_session};
+use super::timeline::{ART_RETRIES, SessionState, art_retry_due, choose_art, pick_session};
 use super::{MediaSnapshot, MusicAction};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
@@ -38,10 +38,14 @@ struct Tracked {
 struct State {
     manager: Option<Manager>,
     sessions: Vec<Tracked>,
+    /// The track the picture is for.
     art_key: Option<(String, String)>,
     art: Option<Arc<Vec<u8>>>,
-    /// Late-art lookups already made for this track.
-    art_tries: (Option<(String, String)>, u8),
+    /// The last track's picture: a browser gives it a little longer.
+    art_before: Option<Arc<Vec<u8>>>,
+    /// Late-art lookups made for this track, and whether one is on its way.
+    art_tries: u8,
+    art_pending: bool,
     last_sent: Option<Option<MediaSnapshot>>,
 }
 
@@ -251,7 +255,7 @@ fn refresh(weak: &Weak<Shared>) {
             _ => Shown::default(),
         };
     }
-    let retry = snap.as_ref().is_some_and(|s| wants_art_retry(&mut st, s));
+    let retry = snap.is_some() && wants_art_retry(&mut st);
     let changed = st.last_sent.as_ref() != Some(&snap);
     if changed {
         st.last_sent = Some(snap.clone());
@@ -267,23 +271,28 @@ fn refresh(weak: &Weak<Shared>) {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
+            if let Some(shared) = w.upgrade()
+                && let Ok(mut st) = shared.state.lock()
+            {
+                st.art_pending = false;
+            }
             refresh(&w);
         });
         if let Err(e) = spawned {
             log::debug(&format!("art retry thread failed: {e}"));
+            if let Ok(mut st) = shared.state.lock() {
+                st.art_pending = false;
+            }
         }
     }
 }
 
-/// Counts a late-art lookup for the shown track when its art is missing.
-fn wants_art_retry(st: &mut State, s: &MediaSnapshot) -> bool {
-    let key = (s.title.clone(), s.artist.clone());
-    if st.art_tries.0.as_ref() != Some(&key) {
-        st.art_tries = (Some(key), 0);
-    }
-    let due = art_retry_due(s.art.is_some(), st.art_tries.1);
+/// Counts a late-art lookup for the shown track, one at a time.
+fn wants_art_retry(st: &mut State) -> bool {
+    let due = !st.art_pending && art_retry_due(st.art_tries);
     if due {
-        st.art_tries.1 += 1;
+        st.art_tries += 1;
+        st.art_pending = true;
     }
     due
 }
@@ -315,10 +324,19 @@ fn snapshot(st: &mut State, i: usize) -> Option<MediaSnapshot> {
 
     let key = (title.clone(), artist.clone());
     if st.art_key.as_ref() != Some(&key) {
-        // Apps often send the title first and the thumbnail a moment later;
-        // only remember the key once art was actually read.
-        st.art = read_thumbnail(&props).map(Arc::new);
-        st.art_key = st.art.as_ref().map(|_| key);
+        st.art_before = st.art.take().or(st.art_before.take());
+        st.art_key = Some(key);
+        st.art_tries = 0;
+    }
+    // Apps often send the title first and the thumbnail a moment later, so
+    // it is read again until the last late look.
+    if st.art_tries <= ART_RETRIES {
+        let settled = st.art_tries == ART_RETRIES && !st.art_pending;
+        let read = read_thumbnail(&props).map(Arc::new);
+        st.art = choose_art(read, st.art.take(), st.art_before.as_ref(), settled);
+        if settled {
+            st.art_tries += 1;
+        }
     }
     Some(MediaSnapshot {
         app_id,

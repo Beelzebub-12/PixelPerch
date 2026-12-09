@@ -57,9 +57,21 @@ pub fn pick_session(list: &[SessionState], current: Option<&str>) -> Option<usiz
 pub const ART_RETRIES: u8 = 4;
 
 /// Whether to read the track again for album art: browsers often send the
-/// title first and the thumbnail a moment later, without another event.
-pub fn art_retry_due(has_art: bool, tries: u8) -> bool {
-    !has_art && tries < ART_RETRIES
+/// title first and the thumbnail a moment later, without another event (and
+/// until then still the last track's).
+pub fn art_retry_due(tries: u8) -> bool {
+    tries < ART_RETRIES
+}
+
+/// The picture to show once the thumbnail was `read` again: not the last
+/// track's (`before`) until the last look (`settled`), and what is shown
+/// (`current`) stays when nothing was read.
+pub fn choose_art<T: PartialEq>(read: Option<T>, current: Option<T>, before: Option<&T>, settled: bool) -> Option<T> {
+    match read {
+        None => current,
+        Some(a) if !settled && before == Some(&a) => current,
+        Some(a) => Some(a),
+    }
 }
 
 #[cfg(test)]
@@ -67,11 +79,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn art_is_retried_a_few_times_when_missing() {
-        assert!(art_retry_due(false, 0));
-        assert!(art_retry_due(false, ART_RETRIES - 1));
-        assert!(!art_retry_due(false, ART_RETRIES));
-        assert!(!art_retry_due(true, 0));
+    fn art_is_looked_at_a_few_times_after_each_new_track() {
+        assert!(art_retry_due(0));
+        assert!(art_retry_due(ART_RETRIES - 1));
+        assert!(!art_retry_due(ART_RETRIES));
+    }
+
+    #[test]
+    fn the_last_tracks_picture_is_not_taken_for_the_new_ones() {
+        let (old, new) = ("old", "new");
+        // The browser still gives the old picture: none for now.
+        assert_eq!(choose_art(Some(old), None, Some(&old), false), None);
+        // Then the new one.
+        assert_eq!(choose_art(Some(new), None, Some(&old), false), Some(new));
+        // Still the same at the last look: the new track has the same picture.
+        assert_eq!(choose_art(Some(old), None, Some(&old), true), Some(old));
+        // Nothing read this time: what is shown stays.
+        assert_eq!(choose_art(None, Some(new), Some(&old), false), Some(new));
+        assert_eq!(choose_art(Some(new), None, None, false), Some(new));
     }
 
     fn snap(playing: bool, pos: u64, dur: u64, at: u64, rate: f64) -> MediaSnapshot {
