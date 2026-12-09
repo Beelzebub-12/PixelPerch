@@ -88,6 +88,9 @@ pub struct ControlsState {
     pub cast_targets: Vec<String>,
     /// The open list has been read at least once.
     pub list_ready: bool,
+    /// Windows has been asked for the page's list for long and not answered
+    /// yet (its own Bluetooth page may be stuck too).
+    pub list_slow: bool,
     /// How many of the panel's actions this already shows.
     pub answered: u64,
     /// Set when the last action could not be done.
@@ -124,6 +127,8 @@ const REFRESH_MS: u64 = 2000;
 const WAITING_MS: u64 = 250;
 /// Windows usually has a list at once.
 const LIST_MS: u64 = 100;
+/// After this long without a list, the page says so (ms).
+const SLOW_MS: u64 = 6000;
 /// How long Windows may take to switch something, and how often to look.
 const SWITCH_MS: u64 = 3000;
 const LOOK_MS: u64 = 100;
@@ -172,6 +177,8 @@ struct Devices {
     wifi: Option<Arc<Wifi>>,
     /// The list Windows was asked for.
     asked: Option<(DetailKind, Receiver<List>)>,
+    /// When it was asked.
+    asked_at: Option<Instant>,
     last_scan: Option<Instant>,
     networks: Vec<WifiNet>,
     bt: Vec<BtDevice>,
@@ -179,6 +186,7 @@ struct Devices {
     project: Option<ProjectMode>,
     cast: Vec<String>,
     list_ready: bool,
+    list_slow: bool,
     /// Why the open page's list couldn't be read (e.g. location is off).
     list_error: Option<String>,
 }
@@ -221,12 +229,16 @@ impl Devices {
                 log::debug(&format!("{kind:?} list took {} ms", at.elapsed().as_millis()));
             });
             self.asked = Some((kind, rx));
+            self.asked_at = Some(Instant::now());
         }
         let got = self.asked.as_ref()?.1.recv_timeout(Duration::from_millis(LIST_MS));
         if matches!(got, Err(RecvTimeoutError::Timeout)) {
+            // Still waiting: an answer that comes late is still taken.
+            self.list_slow = self.asked_at.is_some_and(|t| t.elapsed() >= Duration::from_millis(SLOW_MS));
             return None;
         }
         self.asked = None;
+        self.list_slow = false;
         got.ok()
     }
 
@@ -281,6 +293,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         detail: None,
         wifi: None,
         asked: None,
+        asked_at: None,
         last_scan: None,
         networks: Vec::new(),
         bt: Vec::new(),
@@ -288,6 +301,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         project: None,
         cast: Vec::new(),
         list_ready: false,
+        list_slow: false,
         list_error: None,
     };
     d.brightness = d.display.brightness();
@@ -373,6 +387,7 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
             d.networks.clear();
             d.bt.clear();
             d.list_ready = false;
+            d.list_slow = false;
             d.last_scan = None;
             d.refresh_list(true);
             Ok(())
@@ -471,6 +486,7 @@ fn read(d: &mut Devices, answered: u64, error: Option<String>) -> ControlsState 
         project: d.project,
         cast_targets: d.cast.clone(),
         list_ready: d.list_ready,
+        list_slow: d.list_slow,
         answered,
         error: error.or_else(|| d.list_error.clone()),
     }

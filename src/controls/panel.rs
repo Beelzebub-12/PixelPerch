@@ -58,6 +58,8 @@ pub enum CtlAction {
     Rescan,
     /// The page's "More … settings" link.
     MoreSettings,
+    /// The button under an empty page's text (see `detail_help`).
+    Help,
     WifiRow(usize),
     BtRow(usize),
     AccessRow(AccessItem),
@@ -205,6 +207,9 @@ fn detail_link(kind: DetailKind) -> (&'static str, &'static str) {
 /// What the page says when it has no rows.
 fn detail_empty(kind: DetailKind, st: &ControlsState) -> &'static str {
     match kind {
+        DetailKind::Bluetooth if !st.list_ready && st.list_slow => {
+            "Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem."
+        }
         DetailKind::Wifi if !st.list_ready => "Looking… Windows may ask for your location first",
         _ if !st.list_ready => "Looking…",
         DetailKind::Wifi if st.wifi == Some(false) => "Wi-Fi is off",
@@ -214,6 +219,14 @@ fn detail_empty(kind: DetailKind, st: &ControlsState) -> &'static str {
         DetailKind::Cast => "No wireless displays found",
         DetailKind::Accessibility | DetailKind::Project => "Not available",
     }
+}
+
+/// Windows' troubleshooters, offered when Windows itself is stuck.
+const TROUBLESHOOT: &str = "ms-settings:troubleshoot";
+
+/// A button under the empty page's text: (label, Windows page).
+fn detail_help(kind: DetailKind, st: &ControlsState) -> Option<(&'static str, &'static str)> {
+    (kind == DetailKind::Bluetooth && !st.list_ready && st.list_slow).then_some(("Troubleshoot", TROUBLESHOOT))
 }
 
 fn detail_kind_of(id: TileId) -> Option<DetailKind> {
@@ -263,6 +276,9 @@ const CARD_RADIUS: f32 = 14.0;
 const TILE_RADIUS: f32 = 10.0;
 const LABEL_H: f32 = 20.0;
 const FOOT_H: f32 = 22.0;
+/// The button under an empty page's text.
+const HELP_W: f32 = 120.0;
+const HELP_H: f32 = 28.0;
 const DOTS_W: f32 = 14.0;
 const ROW_H: f32 = 28.0;
 const DETAIL_ROW_H: f32 = 42.0;
@@ -658,8 +674,15 @@ impl ControlsPanel {
         let list = RectF { y: head.y + head.h + 8.0, h: foot.y - head.y - head.h - 14.0, ..area };
         let rows = detail_rows(kind, st, self.pending.as_deref());
         if rows.is_empty() {
-            let et = TextStyle { size: 12.5, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
-            return p.text(detail_empty(kind, st), list, &et);
+            let et = TextStyle { size: 12.5, color: theme.subtext, align: Align::Center, ellipsis: false, ..TextStyle::default() };
+            let Some((label, _)) = detail_help(kind, st) else { return p.text(detail_empty(kind, st), list, &et) };
+            let words = RectF { x: list.x + 24.0, w: list.w - 48.0, h: list.h - HELP_H - 8.0, ..list };
+            p.text(detail_empty(kind, st), words, &et);
+            let b = RectF { x: list.x + (list.w - HELP_W) / 2.0, y: words.y + words.h, w: HELP_W, h: HELP_H };
+            p.round_rect(b, HELP_H / 2.0, fade(theme.text, 0x18));
+            p.text(label, b, &TextStyle { size: 12.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() });
+            hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::Help), drag: false });
+            return;
         }
         let total = rows.len() as f32 * (DETAIL_ROW_H + 4.0);
         self.detail_scroll = self.detail_scroll.clamp(0.0, (total - list.h).max(0.0));
@@ -925,6 +948,13 @@ impl Panel for ControlsPanel {
                 }
                 false
             }
+            CtlAction::Help => {
+                let help = self.detail.zip(self.state.as_ref()).and_then(|(kind, st)| detail_help(kind, st));
+                if let Some((_, page)) = help {
+                    self.act(ControlAction::Open(page));
+                }
+                false
+            }
             CtlAction::WifiRow(_) | CtlAction::BtRow(_) | CtlAction::AccessRow(_) | CtlAction::ProjectRow(_) | CtlAction::CastRow => {
                 self.row_action(a)
             }
@@ -988,6 +1018,21 @@ impl Panel for ControlsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bluetooth_list_windows_never_gives_offers_its_troubleshooter() {
+        let asked = ControlsState { list_ready: false, ..state() };
+        assert_eq!(detail_empty(DetailKind::Bluetooth, &asked), "Looking…");
+        assert_eq!(detail_help(DetailKind::Bluetooth, &asked), None);
+        let slow = ControlsState { list_slow: true, ..asked.clone() };
+        assert!(detail_empty(DetailKind::Bluetooth, &slow).starts_with("Windows hasn't found"));
+        assert_eq!(detail_help(DetailKind::Bluetooth, &slow), Some(("Troubleshoot", "ms-settings:troubleshoot")));
+        // Wi-Fi waits for the location question instead.
+        assert_eq!(detail_help(DetailKind::Wifi, &slow), None);
+        // A late list replaces it.
+        let late = ControlsState { list_ready: true, ..slow };
+        assert_eq!(detail_help(DetailKind::Bluetooth, &late), None);
+    }
 
     fn state() -> ControlsState {
         ControlsState {
