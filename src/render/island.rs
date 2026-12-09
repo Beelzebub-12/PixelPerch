@@ -57,6 +57,8 @@ pub struct IslandVisual {
     hwnd: isize,
     dev_compositor: windows::UI::Composition::Compositor,
     shoulders: Shoulders,
+    /// How long its animations take next to the usual ones.
+    pace: f32,
 }
 
 fn color(c: Rgba) -> Color {
@@ -96,26 +98,31 @@ fn at_once3(c: &Compositor, v: Vector3) -> Result<Vector3KeyFrameAnimation> {
     Ok(a)
 }
 
-fn spring2(c: &windows::UI::Composition::Compositor, v: Vector2) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
+/// A spring's period, `pace` times the usual.
+fn period(pace: f32) -> TimeSpan {
+    TimeSpan { duration: (SPRING_PERIOD_100NS as f32 * pace) as i64 }
+}
+
+fn spring2(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector2) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
     let a = c.CreateSpringVector2Animation()?;
     a.SetFinalValue(&IReference::from(v))?;
     a.SetDampingRatio(SPRING_DAMPING)?;
-    a.SetPeriod(TimeSpan { duration: SPRING_PERIOD_100NS })?;
+    a.SetPeriod(period(pace))?;
     Ok(a)
 }
 
-fn spring3(c: &windows::UI::Composition::Compositor, v: Vector3) -> Result<windows::UI::Composition::SpringVector3NaturalMotionAnimation> {
+fn spring3(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector3) -> Result<windows::UI::Composition::SpringVector3NaturalMotionAnimation> {
     let a = c.CreateSpringVector3Animation()?;
     a.SetFinalValue(&IReference::from(v))?;
     a.SetDampingRatio(SPRING_DAMPING)?;
-    a.SetPeriod(TimeSpan { duration: SPRING_PERIOD_100NS })?;
+    a.SetPeriod(period(pace))?;
     Ok(a)
 }
 
-fn fade(c: &windows::UI::Composition::Compositor, to: f32, ms: i64) -> Result<windows::UI::Composition::ScalarKeyFrameAnimation> {
+fn fade(c: &windows::UI::Composition::Compositor, pace: f32, to: f32, ms: i64) -> Result<windows::UI::Composition::ScalarKeyFrameAnimation> {
     let a = c.CreateScalarKeyFrameAnimation()?;
     a.InsertKeyFrame(1.0, to)?;
-    a.SetDuration(TimeSpan { duration: ms * 10_000 })?;
+    a.SetDuration(TimeSpan { duration: (ms as f32 * pace) as i64 * 10_000 })?;
     Ok(a)
 }
 
@@ -203,7 +210,13 @@ impl IslandVisual {
             hwnd: hwnd.0 as isize,
             dev_compositor: c.clone(),
             shoulders,
+            pace: 1.0,
         })
+    }
+
+    /// Makes its animations take `pace` times as long (1 is the usual).
+    pub fn set_pace(&mut self, pace: f32) {
+        self.pace = pace.clamp(0.25, 4.0);
     }
 
     pub fn set_theme(&mut self, t: &Theme) -> Result<()> {
@@ -266,11 +279,11 @@ impl IslandVisual {
         }
 
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        self.island.StartAnimation(&HSTRING::from("Size"), &spring2(c, size)?)?;
-        self.island.StartAnimation(&HSTRING::from("Offset"), &spring3(c, off3)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2(c, geo_size)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2(c, geo_off)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2(c, r)?)?;
+        self.island.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, size)?)?;
+        self.island.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, off3)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, geo_size)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2(c, self.pace, geo_off)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2(c, self.pace, r)?)?;
         batch.End()?;
 
         let hwnd = self.hwnd;
@@ -291,7 +304,7 @@ impl IslandVisual {
         let Some(r) = r else {
             if self.hl_on {
                 self.hl_on = false;
-                self.hl.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 0.0, HIGHLIGHT_FADE_MS)?)?;
+                self.hl.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 0.0, HIGHLIGHT_FADE_MS)?)?;
             }
             return Ok(());
         };
@@ -300,14 +313,14 @@ impl IslandVisual {
         let off = Vector3 { x: r.x, y: r.y, z: 0.0 };
         let size = Vector2 { x: r.w, y: r.h };
         if self.hl_on {
-            self.hl.StartAnimation(&HSTRING::from("Offset"), &spring3(c, off)?)?;
-            self.hl.StartAnimation(&HSTRING::from("Size"), &spring2(c, size)?)?;
+            self.hl.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, off)?)?;
+            self.hl.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, size)?)?;
         } else {
             self.hl.SetOffset(off)?;
             self.hl.SetSize(size)?;
             self.hl.StartAnimation(&HSTRING::from("Offset"), &at_once3(c, off)?)?;
             self.hl.StartAnimation(&HSTRING::from("Size"), &at_once2(c, size)?)?;
-            self.hl.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 1.0, HIGHLIGHT_FADE_MS)?)?;
+            self.hl.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 1.0, HIGHLIGHT_FADE_MS)?)?;
             self.hl_on = true;
         }
         Ok(())
@@ -320,8 +333,8 @@ impl IslandVisual {
         let c = &self.dev_compositor;
         let to = Vector3 { x: by.x, y: by.y, z: 0.0 };
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        self.root.StartAnimation(&HSTRING::from("Offset"), &spring3(c, to)?)?;
-        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, opacity, SLIDE_FADE_MS)?)?;
+        self.root.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, to)?)?;
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, opacity, SLIDE_FADE_MS)?)?;
         batch.End()?;
         if notify {
             let hwnd = self.hwnd;
@@ -345,11 +358,11 @@ impl IslandVisual {
         if open {
             self.root.SetOpacity(0.0)?;
             self.root.SetScale(small)?;
-            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?)?;
-            self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 1.0, POP_IN_MS)?)
+            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?)?;
+            self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 1.0, POP_IN_MS)?)
         } else {
-            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, small)?)?;
-            self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 0.0, POP_OUT_MS)?)
+            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, small)?)?;
+            self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 0.0, POP_OUT_MS)?)
         }
     }
 

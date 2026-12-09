@@ -38,6 +38,17 @@ pub mod winwatch;
 pub mod workarea;
 
 use std::cell::{Cell, RefCell};
+
+thread_local! {
+    /// How long the dock's animations take next to the usual ones (see
+    /// `BarSpeed`), for the popups it opens.
+    static PACE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// The dock's animation pace, for a popup's visual.
+pub(super) fn pace() -> f32 {
+    PACE.with(Cell::get)
+}
 use std::collections::{HashMap, VecDeque};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
@@ -271,6 +282,8 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
     {
         let pins_changed = h.cfg.pinned != cfg.taskbar.pinned;
         h.cfg = cfg.taskbar.clone();
+        PACE.with(|p| p.set(h.cfg.speed.pace()));
+        h.bars.iter_mut().for_each(|b| b.visual.set_pace(h.cfg.speed.pace()));
         if pins_changed {
             h.load_pins();
         }
@@ -368,6 +381,7 @@ impl Host {
     /// Builds the bars; in Real mode hides Windows' bar first. `None` (with
     /// Windows' bar given back) when no bar could be made.
     fn start(mode: Mode, cfg: &Config, dev: &RenderDevice, tx: &EventSender) -> Option<Host> {
+        PACE.with(|p| p.set(cfg.taskbar.speed.pace()));
         let mut h = Host {
             mode,
             side: geometry::resolve_side(cfg.taskbar.edge, explorer::windows_side()),
@@ -571,6 +585,7 @@ impl Host {
             tasks,
             tray,
             chevron,
+            desktop: self.cfg.desktop,
         }
     }
 
@@ -771,7 +786,7 @@ impl Host {
             unsafe {
                 SetTimer(Some(b.hwnd), TIMER_LENS, lens::FRAME_MS, None);
             }
-        } else if next.step().is_none() {
+        } else if next.step(self.cfg.speed.pace()).is_none() {
             // Still coming in, the timer paints it.
             self.bars[i].repaint(&self.dev, &self.text, &self.theme);
         }
@@ -779,7 +794,7 @@ impl Host {
 
     fn on_lens_timer(&mut self, i: usize) {
         let out = self.bars[i].hiding.place() == Place::Out;
-        match self.bars[i].lens.step().filter(|_| out) {
+        match self.bars[i].lens.step(self.cfg.speed.pace()).filter(|_| out) {
             Some(l) => {
                 self.bars[i].lens = l;
                 self.bars[i].draw_lens(&self.dev, &self.text, &self.theme);
@@ -1020,6 +1035,7 @@ fn click(h: BarHit, tx: &EventSender) {
         BarHit::Start => send_keys(&[win]),
         BarHit::Search => send_keys(&[win, u16::from(b'S')]),
         BarHit::Clock => send_keys(&[win, u16::from(b'N')]),
+        BarHit::Desktop => send_keys(&[win, u16::from(b'D')]),
         BarHit::Mic => crate::controls::system::open(tray::MIC_SETTINGS),
         BarHit::Battery => tx.send(AppEvent::OpenControls),
         BarHit::Task(_) | BarHit::More | BarHit::Tray(_) | BarHit::Chevron => {}

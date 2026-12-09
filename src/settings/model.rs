@@ -1,7 +1,7 @@
 //! What the Settings window shows: pages of rows, each bound to one config
 //! key. Pure data plus the small maths the window needs.
 
-use crate::config::{Backdrop, BarApps, BarEdge, BarHide, BarMonitors, BarShape, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
+use crate::config::{Backdrop, BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
 use crate::layout::OPEN_WIDTH_MIN;
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
@@ -242,7 +242,22 @@ pub fn pages() -> Vec<Page> {
                 row("Search on the dock", "Opens Windows' search", toggle("taskbar", "search", |c| c.taskbar.search)),
                 row("Microphone on the dock", "Shows when it's muted or in use; a click opens its settings", toggle("taskbar", "mic", |c| c.taskbar.mic)),
                 row("Clock on the dock", "The notch already shows the time when nothing is playing", toggle("taskbar", "clock", |c| c.taskbar.clock)),
+                row("Show desktop", "A thin strip at the end of the dock", toggle("taskbar", "desktop", |c| c.taskbar.desktop)),
                 row("Icon zoom", "Icons grow under the pointer", toggle("taskbar", "zoom", |c| c.taskbar.zoom)),
+                row(
+                    "Animation speed",
+                    "How fast the dock moves",
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "speed",
+                        options: &[("calm", "Calm"), ("normal", "Normal"), ("quick", "Quick")],
+                        get: |c| match c.taskbar.speed {
+                            BarSpeed::Calm => "calm",
+                            BarSpeed::Normal => "normal",
+                            BarSpeed::Quick => "quick",
+                        },
+                    },
+                ),
                 row("Size", "How thick the dock is", slider("taskbar", "height", 32.0, 72.0, 2.0, "", |c| c.taskbar.height_dip())),
                 row("Icon size", "How large the app icons are", slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
                 row("Gap from edge", "Space between an island dock and the screen edge", slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
@@ -393,7 +408,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(keys, ["enabled", "shape", "edge", "autohide", "hide", "monitors", "apps", "badges", "search", "mic", "clock", "zoom", "height", "icons", "gap"]);
+        assert_eq!(keys, ["enabled", "shape", "edge", "autohide", "hide", "monitors", "apps", "badges", "search", "mic", "clock", "desktop", "zoom", "speed", "height", "icons", "gap"]);
     }
 
     #[test]

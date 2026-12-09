@@ -321,6 +321,7 @@ impl Host {
                 _ => "Microphone".into(),
             },
             BarHit::Battery => String::new(),
+            BarHit::Desktop => "Show desktop".into(),
         };
         let Some(anchor) = self.bars[i].part_on_screen(part) else { return };
         let mon = self.bars[i].monitor.clone();

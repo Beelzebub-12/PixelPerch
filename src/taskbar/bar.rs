@@ -121,6 +121,8 @@ pub enum BarHit {
     Mic,
     Battery,
     Clock,
+    /// The strip that shows the desktop.
+    Desktop,
 }
 
 /// The microphone, as its button shows it.
@@ -150,6 +152,8 @@ pub struct BarScene {
     /// The "^" button when icons are kept off the dock: whether its
     /// flyout is open.
     pub chevron: Option<bool>,
+    /// With the "Show desktop" strip at the end.
+    pub desktop: bool,
 }
 
 /// One app's button.
@@ -296,6 +300,8 @@ impl Bar {
                 return Err(e);
             }
         };
+        let mut visual = visual;
+        visual.set_pace(cfg.speed.pace());
         // From here, Drop destroys the window.
         let mut bar = Bar {
             hwnd,
@@ -510,6 +516,7 @@ impl Bar {
             mic: scene.mic.is_some(),
             battery: scene.battery.is_some(),
             clock: scene.clock.is_some(),
+            desktop: scene.desktop,
         };
         let swell = self.lens.swell();
         let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W * self.icons);
@@ -580,7 +587,7 @@ impl Bar {
             let grows = app && full.is_some();
             let r = match hit {
                 BarHit::Battery if !vertical => wide_highlight(cell, self.side, HIGHLIGHT),
-                BarHit::Battery | BarHit::Clock => wide_highlight(cell, self.side, self.thick - 2.0 * WIDE_INSET),
+                BarHit::Battery | BarHit::Clock | BarHit::Desktop => wide_highlight(cell, self.side, self.thick - 2.0 * WIDE_INSET),
                 _ => highlight_rect(cell, self.side, if grows { 1.0 + GROWTH } else { 1.0 } * if app { self.icons } else { 1.0 }),
             };
             RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
@@ -676,6 +683,7 @@ fn hits_of(p: &DockParts) -> Vec<(RectF, BarHit)> {
     v.extend(p.mic.map(|r| (r, BarHit::Mic)));
     v.extend(p.battery.map(|r| (r, BarHit::Battery)));
     v.extend(p.clock.map(|r| (r, BarHit::Clock)));
+    v.extend(p.desktop.map(|r| (r, BarHit::Desktop)));
     v
 }
 
@@ -770,6 +778,19 @@ fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &BarScene, look
     }
     if let (Some(cell), Some(now)) = (parts.clock, &scene.clock) {
         clock(p, cell, theme, now);
+    }
+    if let Some(cell) = parts.desktop {
+        p.round_rect(desktop_mark(cell, side), 1.0, faint);
+    }
+}
+
+/// The "Show desktop" strip's short line across the dock, like the divider.
+fn desktop_mark(cell: RectF, side: Side) -> RectF {
+    const W: f32 = 2.0;
+    if side.is_vertical() {
+        RectF { x: cell.x + cell.w * 0.35, y: cell.y + (cell.h - W) / 2.0, w: cell.w * 0.3, h: W }
+    } else {
+        RectF { x: cell.x + (cell.w - W) / 2.0, y: cell.y + cell.h * 0.35, w: W, h: cell.h * 0.3 }
     }
 }
 
@@ -975,6 +996,8 @@ mod tests {
         assert_eq!(hit_at(&hits, parts.clock.unwrap().x + 1.0, 24.0), Some(BarHit::Clock));
         assert_eq!(hit_at(&hits, parts.divider.x + 1.0, 24.0), None);
         assert_eq!(hit_at(&hits, 1.0, 24.0), None);
+        let parts = layout_dock(48.0, 1536.0, false, Contents { desktop: true, ..Contents::default() }, BUTTON_W);
+        assert_eq!(hit_at(&hits_of(&parts), parts.desktop.unwrap().x + 1.0, 24.0), Some(BarHit::Desktop));
     }
 
     #[test]
@@ -1086,7 +1109,7 @@ mod tests {
             active,
             flashing: false,
         };
-        let contents = Contents { search: true, tasks: 8, tray: 0, chevron: true, mic: true, battery: true, clock: true };
+        let contents = Contents { search: true, tasks: 8, tray: 0, chevron: true, mic: true, battery: true, clock: true, desktop: true };
         let w = layout_dock(THICK, 1200.0, false, contents, BUTTON_W).len.ceil();
         let lens = lens(w);
         let thick = THICK + lens.swell();
@@ -1113,6 +1136,7 @@ mod tests {
                 tasks,
                 tray: Vec::new(),
                 chevron: Some(false),
+                desktop: true,
             };
             let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0 };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);

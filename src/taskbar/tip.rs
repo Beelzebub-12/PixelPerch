@@ -115,6 +115,7 @@ impl TipWindow {
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
             }
             let mut visual = IslandVisual::new(dev, hwnd)?;
+            visual.set_pace(super::pace());
             visual.set_theme(theme)?;
             visual.resize_content(dev, max_w as f32, h as f32)?;
             // Drawn first at the widest; the glass then fits the text.

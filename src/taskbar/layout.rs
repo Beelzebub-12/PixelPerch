@@ -21,6 +21,8 @@ pub const BATTERY_LEN_V: f32 = 40.0;
 /// Time over date (the short two-line clock on a vertical dock).
 pub const CLOCK_LEN: f32 = 74.0;
 pub const CLOCK_LEN_V: f32 = 40.0;
+/// The strip that shows the desktop, at the very end.
+pub const DESKTOP_W: f32 = 16.0;
 
 /// Where everything on one dock goes (DIPs, from the dock's corner).
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -43,6 +45,8 @@ pub struct DockParts {
     pub battery: Option<RectF>,
     /// Only when it's switched on (the notch shows the time too).
     pub clock: Option<RectF>,
+    /// The "Show desktop" strip, when it's switched on.
+    pub desktop: Option<RectF>,
 }
 
 /// What a dock holds besides Start.
@@ -55,12 +59,13 @@ pub struct Contents {
     pub mic: bool,
     pub battery: bool,
     pub clock: bool,
+    pub desktop: bool,
 }
 
 /// Lays out a dock `thick` DIPs thick that may be at most `max_len` long,
 /// with Start's and the apps' buttons `button` long.
 pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents, button: f32) -> DockParts {
-    let Contents { search, tasks, tray, chevron, mic, battery, clock } = contents;
+    let Contents { search, tasks, tray, chevron, mic, battery, clock, desktop } = contents;
     let cell = |at: f32, size: f32| {
         if vertical { RectF { x: 0.0, y: at, w: thick, h: size } } else { RectF { x: at, y: 0.0, w: size, h: thick } }
     };
@@ -68,9 +73,10 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents,
     let battery_len = if battery { battery_len } else { 0.0 };
     let clock_len = if clock { clock_len } else { 0.0 };
     // With nothing after it, there is nothing to divide.
-    let divider_len = if tray > 0 || chevron || mic || battery || clock { DIVIDER } else { 0.0 };
+    let divider_len = if tray > 0 || chevron || mic || battery || clock || desktop { DIVIDER } else { 0.0 };
+    let desktop_len = if desktop { DESKTOP_W } else { 0.0 };
     let mic_len = if mic { TRAY_W } else { 0.0 };
-    let tail = divider_len + if chevron { CHEVRON_W } else { 0.0 } + TRAY_W * tray as f32 + mic_len + battery_len + clock_len;
+    let tail = divider_len + if chevron { CHEVRON_W } else { 0.0 } + TRAY_W * tray as f32 + mic_len + battery_len + clock_len + desktop_len;
     let search_len = if search { button } else { 0.0 };
     let fixed = DOCK_PAD + button + search_len + tail + DOCK_PAD;
 
@@ -97,7 +103,8 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents,
     let mic = mic.then(|| take(mic_len));
     let battery = battery.then(|| take(battery_len));
     let clock = clock.then(|| take(clock_len));
-    DockParts { len: at + DOCK_PAD, start, search, tasks: task_cells, more, divider, chevron, tray: tray_cells, mic, battery, clock }
+    let desktop = desktop.then(|| take(desktop_len));
+    DockParts { len: at + DOCK_PAD, start, search, tasks: task_cells, more, divider, chevron, tray: tray_cells, mic, battery, clock, desktop }
 }
 
 impl DockParts {
@@ -117,6 +124,7 @@ impl DockParts {
             mic: self.mic.map(m),
             battery: self.battery.map(m),
             clock: self.clock.map(m),
+            desktop: self.desktop.map(m),
         }
     }
 }
@@ -126,11 +134,28 @@ mod tests {
     use super::*;
 
     /// Just the battery and the clock.
-    const ENDS: Contents = Contents { search: false, tasks: 0, tray: 0, chevron: false, mic: false, battery: true, clock: true };
+    const ENDS: Contents = Contents { search: false, tasks: 0, tray: 0, chevron: false, mic: false, battery: true, clock: true, desktop: false };
+
+    #[test]
+    fn the_show_desktop_strip_ends_the_dock() {
+        let all = Contents { search: false, tasks: 3, tray: 1, chevron: true, mic: true, battery: true, clock: true, desktop: false };
+        let without = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
+        let with = layout_dock(48.0, 1536.0, false, Contents { desktop: true, ..all }, BUTTON_W);
+        let d = with.desktop.expect("the strip");
+        assert_eq!(with.len, without.len + DESKTOP_W);
+        assert_eq!((d.x, d.w, d.h), (with.len - DOCK_PAD - DESKTOP_W, DESKTOP_W, 48.0));
+        assert_eq!(without.desktop, None);
+        // On its own it still has a divider before it.
+        let alone = layout_dock(48.0, 1536.0, false, Contents { desktop: true, ..Contents::default() }, BUTTON_W);
+        assert_eq!(alone.divider.w, DIVIDER);
+        // Down a side dock it ends the column.
+        let v = layout_dock(48.0, 900.0, true, Contents { desktop: true, ..all }, BUTTON_W).desktop.unwrap();
+        assert_eq!((v.w, v.h), (48.0, DESKTOP_W));
+    }
 
     #[test]
     fn dock_is_as_long_as_its_contents() {
-        let all = Contents { search: false, tasks: 3, tray: 1, chevron: true, mic: true, battery: true, clock: true };
+        let all = Contents { search: false, tasks: 3, tray: 1, chevron: true, mic: true, battery: true, clock: true, desktop: false };
         let p = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
         assert_eq!(p.len, 391.0);
         assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 114.0, 150.0, Some(311.0)));

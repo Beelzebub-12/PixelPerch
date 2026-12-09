@@ -349,6 +349,27 @@ pub enum BarHide {
     Always,
 }
 
+/// How fast the dock moves: its springs, fades and growing icons.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarSpeed {
+    Calm,
+    #[default]
+    Normal,
+    Quick,
+}
+
+impl BarSpeed {
+    /// How long its animations take next to the usual ones.
+    pub fn pace(self) -> f32 {
+        match self {
+            BarSpeed::Calm => 1.5,
+            BarSpeed::Normal => 1.0,
+            BarSpeed::Quick => 0.6,
+        }
+    }
+}
+
 /// Which running apps each screen's dock shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -390,6 +411,10 @@ pub struct TaskbarCfg {
     pub badges: bool,
     /// Icons grow under the pointer.
     pub zoom: bool,
+    /// How fast it moves.
+    pub speed: BarSpeed,
+    /// A thin strip at the end that shows the desktop.
+    pub desktop: bool,
     /// The button for Windows' search, after Start.
     pub search: bool,
     /// The microphone's button; a click opens its settings.
@@ -420,6 +445,8 @@ impl Default for TaskbarCfg {
             apps: BarApps::All,
             badges: true,
             zoom: true,
+            speed: BarSpeed::Normal,
+            desktop: false,
             search: true,
             mic: true,
             clock: false,
@@ -731,6 +758,22 @@ mod tests {
     fn edge_parses_and_defaults_to_auto() {
         assert_eq!(TaskbarCfg::default().edge, BarEdge::Auto);
         assert_eq!(parse("[taskbar]\nedge = \"left\"\n").unwrap().taskbar.edge, BarEdge::Left);
+    }
+
+    #[test]
+    fn the_docks_speed_and_show_desktop_are_read() {
+        let d = TaskbarCfg::default();
+        assert_eq!((d.speed, d.desktop), (BarSpeed::Normal, false));
+        let c = parse("[taskbar]
+speed = \"calm\"
+desktop = true
+").unwrap();
+        assert_eq!((c.taskbar.speed, c.taskbar.desktop), (BarSpeed::Calm, true));
+        assert_eq!(parse("[taskbar]
+speed = \"quick\"
+").unwrap().taskbar.speed, BarSpeed::Quick);
+        assert!(BarSpeed::Calm.pace() > BarSpeed::Normal.pace() && BarSpeed::Normal.pace() > BarSpeed::Quick.pace());
+        assert_eq!(BarSpeed::Normal.pace(), 1.0);
     }
 
     #[test]

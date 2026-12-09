@@ -51,10 +51,12 @@ impl Lens {
         !self.on && self.strength <= 0.0
     }
 
-    /// The next frame; `None` when the effect is fully in or out.
-    pub fn step(self) -> Option<Lens> {
+    /// The next frame; `None` when the effect is fully in or out. A `pace`
+    /// over 1 takes longer (see `BarSpeed`).
+    pub fn step(self, pace: f32) -> Option<Lens> {
         let to = if self.on { 1.0 } else { 0.0 };
-        let strength = if self.on { (self.strength + STEP).min(1.0) } else { (self.strength - STEP).max(0.0) };
+        let by = STEP / pace.max(0.1);
+        let strength = if self.on { (self.strength + by).min(1.0) } else { (self.strength - by).max(0.0) };
         (self.strength != to).then_some(Lens { strength, ..self })
     }
 }
@@ -82,16 +84,24 @@ mod tests {
         assert!(Lens::default().at_rest() && !half.at_rest());
     }
 
+    fn run(mut l: Lens, pace: f32) -> (f32, i32) {
+        let mut n = 0;
+        while let Some(next) = l.step(pace) {
+            (l, n) = (next, n + 1);
+        }
+        (l.strength, n)
+    }
+
     #[test]
     fn it_comes_and_goes_in_steps_and_then_rests() {
-        let run = |mut l: Lens| {
-            let mut n = 0;
-            while let Some(next) = l.step() {
-                (l, n) = (next, n + 1);
-            }
-            (l.strength, n)
-        };
-        assert_eq!(run(Lens { at: 0.0, strength: 0.0, on: true }), (1.0, 8));
-        assert_eq!(run(Lens { at: 0.0, strength: 1.0, on: false }), (0.0, 8));
+        assert_eq!(run(Lens { at: 0.0, strength: 0.0, on: true }, 1.0), (1.0, 8));
+        assert_eq!(run(Lens { at: 0.0, strength: 1.0, on: false }, 1.0), (0.0, 8));
+    }
+
+    #[test]
+    fn a_calm_dock_zooms_in_more_steps_and_a_quick_one_in_fewer() {
+        let steps = |pace| run(Lens { at: 0.0, strength: 0.0, on: true }, pace);
+        assert_eq!(steps(1.5).0, 1.0);
+        assert!(steps(1.5).1 > 8 && steps(0.6).1 < 8, "{:?} {:?}", steps(1.5), steps(0.6));
     }
 }

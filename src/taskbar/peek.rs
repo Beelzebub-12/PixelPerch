@@ -217,6 +217,7 @@ impl Peek {
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
             }
             let mut visual = IslandVisual::beneath(dev, hwnd)?;
+            visual.set_pace(super::pace());
             visual.set_theme(theme)?;
             visual.resize_content(dev, w as f32, h as f32)?;
             visual.set_shape(Vector2 { x: w as f32, y: h as f32 }, Vector2 { x: 0.0, y: 0.0 }, RADIUS * s, None, 0.0, false)?;
