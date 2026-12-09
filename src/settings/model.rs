@@ -320,11 +320,14 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: "Music",
             glyph: '\u{E8D6}',
-            rows: vec![row(
-                "Synced lyrics",
-                "Fetched from LRCLIB using only the song title and artist",
-                toggle("music", "lyrics", |c| c.music.lyrics),
-            )],
+            rows: vec![
+                row(
+                    "Synced lyrics",
+                    "Fetched from LRCLIB using only the song title and artist",
+                    toggle("music", "lyrics", |c| c.music.lyrics),
+                ),
+                row("Island in the music's colour", "While something plays", toggle("music", "tint", |c| c.music.tint)),
+            ],
         },
         Page {
             title: "Clipboard",

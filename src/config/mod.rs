@@ -281,6 +281,8 @@ impl Default for PopupsCfg {
 pub struct MusicCfg {
     /// Synced lyrics from LRCLIB. The only network feature; off by default.
     pub lyrics: bool,
+    /// The island takes on the music's colour while it plays.
+    pub tint: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -758,6 +760,14 @@ mod tests {
     fn edge_parses_and_defaults_to_auto() {
         assert_eq!(TaskbarCfg::default().edge, BarEdge::Auto);
         assert_eq!(parse("[taskbar]\nedge = \"left\"\n").unwrap().taskbar.edge, BarEdge::Left);
+    }
+
+    #[test]
+    fn the_music_colour_on_the_island_is_off_until_chosen() {
+        assert!(!MusicCfg::default().tint);
+        assert!(parse("[music]
+tint = true
+").unwrap().music.tint);
     }
 
     #[test]

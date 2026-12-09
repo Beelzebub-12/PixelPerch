@@ -107,6 +107,8 @@ pub struct App {
     rx: Receiver<AppEvent>,
     dev: RenderDevice,
     visual: IslandVisual,
+    /// The music's colour the island is tinted with, while it plays.
+    tinted: Option<crate::config::Rgba>,
     text: TextCache,
     monitor: MonitorInfo,
     monitor_count: usize,
@@ -258,6 +260,7 @@ impl App {
             rx,
             dev,
             visual,
+            tinted: None,
             text: TextCache::default(),
             monitor,
             monitor_count: monitors::enumerate().len(),
@@ -715,6 +718,8 @@ impl App {
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.current(Self::now_ms()).cloned();
         let live = self.panels.iter().find_map(|p| p.live());
+        // Without a picture there is no colour of its own to take.
+        self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
@@ -1078,11 +1083,34 @@ impl App {
         }
     }
 
-    fn apply_config(&mut self) {
-        let cfg = &self.cfg.current;
-        if let Err(e) = self.visual.set_theme(cfg.active_theme()) {
+    /// The island's theme, its tint leaning towards the music's colour
+    /// while it plays (with that option on).
+    fn island_theme(&self) -> crate::config::Theme {
+        let theme = self.cfg.current.active_theme().clone();
+        match self.tinted {
+            Some(c) => crate::config::Theme { tint: crate::render::music_tint(theme.tint, c), ..theme },
+            None => theme,
+        }
+    }
+
+    fn set_island_theme(&mut self) {
+        if let Err(e) = self.visual.set_theme(&self.island_theme()) {
             log::debug(&format!("theme failed: {e}"));
         }
+    }
+
+    /// Tints the island with the playing music's colour, or stops.
+    fn follow_music_colour(&mut self, live: Option<crate::config::Rgba>) {
+        let want = live.filter(|_| self.cfg.current.music.tint);
+        if want != self.tinted {
+            self.tinted = want;
+            self.set_island_theme();
+        }
+    }
+
+    fn apply_config(&mut self) {
+        self.set_island_theme();
+        let cfg = &self.cfg.current;
         taskbar::sync(cfg, &self.dev, &self.tx);
         let new_order = panel_ids(cfg);
         let old_order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
@@ -1363,9 +1391,7 @@ impl App {
             }
             WM_SETTINGCHANGE => {
                 // Transparency effects switched on/off: glass or dense tint.
-                if let Err(e) = self.visual.set_theme(self.cfg.current.active_theme()) {
-                    log::debug(&format!("theme failed: {e}"));
-                }
+                self.set_island_theme();
                 if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize {
                     self.look_at_wallpaper(true);
                 }
