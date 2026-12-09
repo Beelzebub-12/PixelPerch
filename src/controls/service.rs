@@ -496,6 +496,25 @@ fn read(d: &mut Devices, answered: u64, error: Option<String>) -> ControlsState 
 mod tests {
     use super::*;
 
+    /// The Bluetooth page as the island opens it, all of the service
+    /// running. Counts only.
+    #[test]
+    #[ignore = "reads this PC's devices and switches"]
+    fn live_the_bluetooth_page_fills() {
+        let (tx, rx) = EventSender::new(windows::Win32::Foundation::HWND::default());
+        let s = Service::start(tx);
+        let t = Instant::now();
+        s.act(ControlAction::Detail(Some(DetailKind::Bluetooth)));
+        while t.elapsed() < Duration::from_secs(12) {
+            if let Ok(AppEvent::Controls(c)) = rx.recv_timeout(Duration::from_millis(500)) {
+                println!("{} ms: ready {}, slow {}, devices {}", t.elapsed().as_millis(), c.list_ready, c.list_slow, c.bt_devices.len());
+                if c.list_ready {
+                    break;
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_fast_drag_applies_only_the_last_value() {
         let got = coalesce(vec![

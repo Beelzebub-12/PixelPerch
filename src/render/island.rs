@@ -19,7 +19,7 @@ use windows::Foundation::{IReference, TimeSpan, TypedEventHandler};
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionDrawingSurface, CompositionRoundedRectangleGeometry,
+    AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionDrawingSurface, CompositionPropertySet, CompositionRoundedRectangleGeometry,
     CompositionStretch, Compositor, ContainerVisual, SpriteVisual, Vector2KeyFrameAnimation, Vector3KeyFrameAnimation,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -57,6 +57,9 @@ pub struct IslandVisual {
     hwnd: isize,
     dev_compositor: windows::UI::Composition::Compositor,
     shoulders: Shoulders,
+    /// `at`: where the island is going in the window. The content stays
+    /// there while the island's offset springs.
+    anchor: CompositionPropertySet,
     /// How long its animations take next to the usual ones.
     pace: f32,
 }
@@ -184,11 +187,14 @@ impl IslandVisual {
         brush.SetVerticalAlignmentRatio(0.0)?;
         content.SetBrush(&brush)?;
 
-        // Keep the content fixed relative to the window while the island's
+        // Keep the content where the island is going while the island's
         // offset animates, so the clip reveals/hides it instead of sliding it.
         let shoulders = Shoulders::new(c, &dev.d2d_factory, &root, &island)?;
-        let pin = c.CreateExpressionAnimationWithExpression(&HSTRING::from("-island.Offset"))?;
+        let anchor = c.CreatePropertySet()?;
+        anchor.InsertVector3(&HSTRING::from("at"), Vector3::default())?;
+        let pin = c.CreateExpressionAnimationWithExpression(&HSTRING::from("anchor.at - island.Offset"))?;
         pin.SetReferenceParameter(&HSTRING::from("island"), &island)?;
+        pin.SetReferenceParameter(&HSTRING::from("anchor"), &anchor)?;
         content.StartAnimation(&HSTRING::from("Offset"), &pin)?;
         hl_layer.StartAnimation(&HSTRING::from("Offset"), &pin)?;
 
@@ -210,6 +216,7 @@ impl IslandVisual {
             hwnd: hwnd.0 as isize,
             dev_compositor: c.clone(),
             shoulders,
+            anchor,
             pace: 1.0,
         })
     }
@@ -264,6 +271,7 @@ impl IslandVisual {
         let (geo_off, geo_size) = body_clip(hang, size, radius, shoulder);
         let sh = if hang.is_some() { shoulder } else { 0.0 };
         self.shoulders.set_size(hang.unwrap_or(Edge::Top), sh)?;
+        self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
         let c = &self.dev_compositor;
         if !animate {
             self.island.SetSize(size)?;
@@ -635,5 +643,52 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "(gap, seen): {wrong:?}");
+    }
+
+    /// The running app's island, opened by putting the pointer on it for a
+    /// moment (it goes back after): it grows where it is, never first moving
+    /// aside. Prints edges only.
+    #[test]
+    #[ignore = "moves the pointer onto the running app's island"]
+    fn live_the_running_island_opens_where_it_is() {
+        use windows::Win32::Foundation::{POINT, RECT};
+        let hwnd = unsafe { FindWindowW(crate::window::overlay::CLASS_NAME, None) }.expect("PixelPerch is running");
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut r).unwrap() };
+        let at = RectI { left: r.left - 40, top: r.top, right: r.right + 40, bottom: r.top + 70 };
+        // The island against the wallpaper: brighter than black.
+        let edges = || {
+            let shot = crate::tools::capture::grab(at).unwrap();
+            let w = at.width() as usize;
+            let mut cols = (0..w).filter(|x| (0..70usize).any(|y| {
+                let p = &shot.px[(y * w + x) * 4..][..4];
+                p[0].max(p[1]).max(p[2]) > 14
+            }));
+            let left = cols.next();
+            (left, cols.last().or(left))
+        };
+        let mut was = POINT::default();
+        unsafe { GetCursorPos(&mut was).unwrap() };
+        let before = edges();
+        let centre = ((r.left + r.right) / 2, r.top + 12);
+        unsafe { SetCursorPos(centre.0, centre.1).unwrap() };
+        let start = Instant::now();
+        let mut seen = Vec::new();
+        while start.elapsed() < Duration::from_millis(500) {
+            seen.push((start.elapsed().as_millis(), edges()));
+        }
+        unsafe { SetCursorPos(was.x, was.y).unwrap() };
+        println!("closed: {before:?}");
+        let (Some(l0), Some(r0)) = before else { panic!("no island seen") };
+        let mut jumped = Vec::new();
+        for (ms, e) in &seen {
+            if let (Some(l), Some(rt)) = e {
+                if *rt + 6 < r0 || *l > l0 + 6 {
+                    jumped.push((*ms, *l, *rt));
+                }
+            }
+        }
+        println!("frames: {}, last: {:?}, aside: {jumped:?}", seen.len(), seen.last());
+        assert!(jumped.is_empty(), "moved aside: (ms, left, right) {jumped:?}");
     }
 }

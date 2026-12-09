@@ -24,7 +24,7 @@ use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode};
 use crate::events::{
     AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PICKER, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY,
 };
-use crate::layout::{RectF, RectI, SizeClass, corner_radius, island_rect, island_size_dip};
+use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip};
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
 
@@ -496,7 +496,7 @@ impl App {
             self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);
         }
         let s = self.monitor.scale;
-        let (x, y) = ((x - self.window_rect.left) as f32 / s, (y - self.window_rect.top) as f32 / s);
+        let (x, y) = ((x - self.target_rect.left) as f32 / s, (y - self.target_rect.top) as f32 / s);
         self.with_active(|p, _| p.on_hover(x, y));
     }
 
@@ -645,36 +645,22 @@ impl App {
 
     /// Moves/resizes the island to `size` on the current monitor.
     ///
-    /// Growing: the window jumps to the new (bigger) rect first and the island
-    /// springs out inside it. Shrinking: the island springs in inside the old
-    /// window; the window shrinks once the animation completes
-    /// (`WM_APP_ANIM_DONE`), so clicks outside the island always pass through.
+    /// The window stays where it is (`frame_rect`, room for every size) and
+    /// the island springs to its new size and place inside it. The window
+    /// moves only for another monitor or island settings.
     pub fn place(&mut self, size: SizeClass, animate: bool) -> Result<()> {
         let island = &self.cfg.current.island;
         let scale = self.monitor.scale;
         let target = island_rect(self.monitor.rect, scale, island, size);
         let (radius, hang, shoulder) = shape_of(island, size, scale);
         let tsize = Vector2 { x: target.width() as f32, y: target.height() as f32 };
-        let fits = self.window_rect.union(&target) == self.window_rect && self.window_rect != RectI::default();
-
-        if animate && fits {
-            let offset = Vector2 {
-                x: (target.left - self.window_rect.left) as f32,
-                y: (target.top - self.window_rect.top) as f32,
-            };
-            self.visual.set_shape(tsize, offset, radius, hang, shoulder, true)?;
-        } else {
-            if animate {
-                // Keep the island visually where it is while the window grows.
-                let old = self.target_rect;
-                let old_size = Vector2 { x: old.width() as f32, y: old.height() as f32 };
-                let (old_r, old_hang, old_sh) = shape_of(island, self.size, scale);
-                let pre = Vector2 { x: (old.left - target.left) as f32, y: (old.top - target.top) as f32 };
-                self.visual.set_shape(old_size, pre, old_r, old_hang, old_sh, false)?;
-            }
-            self.move_window(target)?;
-            self.visual.set_shape(tsize, Vector2 { x: 0.0, y: 0.0 }, radius, hang, shoulder, animate)?;
+        let frame = frame_rect(self.monitor.rect, scale, island);
+        let moved = self.window_rect != frame;
+        if moved {
+            self.move_window(frame)?;
         }
+        let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
+        self.visual.set_shape(tsize, offset, radius, hang, shoulder, animate && !moved)?;
         self.size = size;
         self.target_rect = target;
         self.update_volume_keys();
@@ -689,22 +675,19 @@ impl App {
         Ok(())
     }
 
-    /// A shape animation finished: shrink the window to match the island and
-    /// fade the closed island's content back in.
-    fn finish_shrink(&mut self) -> Result<()> {
+    /// A shape animation finished: fade the closed island's content back in.
+    fn finish_shrink(&mut self) {
         if self.size != SizeClass::Expanded {
             self.redraw();
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
         }
         self.update_bars();
-        if self.window_rect == self.target_rect {
-            return Ok(());
-        }
-        let t = self.target_rect;
-        self.move_window(t)?;
-        let island = &self.cfg.current.island;
-        let (r, hang, sh) = shape_of(island, self.size, self.monitor.scale);
-        self.visual.set_shape(Vector2 { x: t.width() as f32, y: t.height() as f32 }, Vector2 { x: 0.0, y: 0.0 }, r, hang, sh, false)
+    }
+
+    /// Where the island's top-left is in the window (pixels): the window has
+    /// room for every size.
+    fn island_origin(&self) -> (i32, i32) {
+        (self.target_rect.left - self.window_rect.left, self.target_rect.top - self.window_rect.top)
     }
 
     /// Redraws the content surface for the current state.
@@ -927,10 +910,15 @@ impl App {
         self.redraw();
     }
 
+    /// A mouse message's point, from the island's top-left (pixels).
+    fn island_px(&self, lparam: LPARAM) -> (i32, i32) {
+        let (ox, oy) = self.island_origin();
+        ((lparam.0 & 0xFFFF) as i16 as i32 - ox, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 - oy)
+    }
+
     fn dip_from_lparam(&self, lparam: LPARAM) -> (f32, f32) {
-        let x = (lparam.0 & 0xFFFF) as i16 as f32;
-        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-        (x / self.monitor.scale, y / self.monitor.scale)
+        let (x, y) = self.island_px(lparam);
+        (x as f32 / self.monitor.scale, y as f32 / self.monitor.scale)
     }
 
     fn drag_to(&mut self, x: f32, done: bool) {
@@ -1373,9 +1361,9 @@ impl App {
     /// The area that counts as "on the island" right now.
     fn hot_zone(&self) -> RectI {
         if self.size == SizeClass::Expanded {
-            hover_zone(self.window_rect, self.monitor.rect.top)
+            hover_zone(self.target_rect, self.monitor.rect.top)
         } else {
-            self.window_rect
+            self.target_rect
         }
     }
 
@@ -1409,9 +1397,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_APP_ANIM_DONE => {
-                if let Err(e) = self.finish_shrink() {
-                    log::debug(&format!("finish_shrink failed: {e}"));
-                }
+                self.finish_shrink();
                 Some(LRESULT(0))
             }
             WM_APP_FOREGROUND => {
@@ -1535,7 +1521,7 @@ impl App {
                 // The wheel tells where on the screen, everything else where in the window.
                 let (sx, sy) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
                 let s = self.monitor.scale;
-                self.panels[self.active].on_hover((sx - self.window_rect.left) as f32 / s, (sy - self.window_rect.top) as f32 / s);
+                self.panels[self.active].on_hover((sx - self.target_rect.left) as f32 / s, (sy - self.target_rect.top) as f32 / s);
                 if self.panels[self.active].on_wheel(delta) {
                     self.redraw();
                 }
@@ -1628,8 +1614,7 @@ impl App {
                     }
                     return Some(LRESULT(0));
                 }
-                let x = (lparam.0 & 0xFFFF) as i16 as i32;
-                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                let (x, y) = self.island_px(lparam);
                 self.on_click(x, y);
                 Some(LRESULT(0))
             }

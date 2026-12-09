@@ -73,6 +73,8 @@ pub enum SizeClass {
 }
 
 impl SizeClass {
+    pub const ALL: [SizeClass; 6] = [SizeClass::Slim, SizeClass::Idle, SizeClass::Collapsed, SizeClass::Level, SizeClass::Popup, SizeClass::Expanded];
+
     pub fn is_popup(self) -> bool {
         matches!(self, SizeClass::Level | SizeClass::Popup)
     }
@@ -114,6 +116,14 @@ pub fn island_rect(monitor: RectI, scale: f32, cfg: &IslandCfg, size: SizeClass)
     RectI { left, top, right: left + w, bottom: top + h }
 }
 
+/// The island's window: room for it at every size, so the window never
+/// moves while the island grows or shrinks. (A moved window and the island's
+/// new place inside it reach the screen a frame apart: the island jumped.)
+/// Closed, the window lets clicks through; open, it is about the open island.
+pub fn frame_rect(monitor: RectI, scale: f32, cfg: &IslandCfg) -> RectI {
+    SizeClass::ALL.iter().map(|s| island_rect(monitor, scale, cfg, *s)).reduce(|a, b| a.union(&b)).unwrap_or_default()
+}
+
 /// Width of the curved "shoulders" where a hanging notch meets the top edge.
 pub const SHOULDER_DIP: f32 = 12.0;
 
@@ -140,6 +150,25 @@ pub fn corner_radius(cfg: &IslandCfg, size: SizeClass, scale: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::config::{IslandCfg, Shape};
+
+    #[test]
+    fn the_window_has_room_for_the_island_at_every_size() {
+        let monitor = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
+        for shape in [Shape::Hanging, Shape::Floating] {
+            let cfg = IslandCfg { shape, ..IslandCfg::default() };
+            for scale in [1.0, 1.25, 1.5] {
+                let frame = frame_rect(monitor, scale, &cfg);
+                for size in SizeClass::ALL {
+                    let r = island_rect(monitor, scale, &cfg, size);
+                    assert_eq!(frame.union(&r), frame, "{shape:?} {scale} {size:?}");
+                }
+                let open = island_rect(monitor, scale, &cfg, SizeClass::Expanded);
+                // No more than that: open, it catches the clicks on all of it.
+                assert_eq!((frame.left, frame.right, frame.bottom), (open.left, open.right, open.bottom), "{shape:?} {scale}");
+                assert_eq!(frame.top, monitor.top, "the slim line is at the very top");
+            }
+        }
+    }
 
     #[test]
     fn a_bitmap_sits_centred_at_its_own_pixel_size_on_whole_pixels() {

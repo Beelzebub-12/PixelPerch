@@ -141,4 +141,38 @@ mod tests {
         let usb = r"\\?\USB#VID_1234&PID_5678&MI_00#A1B2C3D4E5F6#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\global";
         assert!(!address_in_path("a1:b2:c3:d4:e5:f6", usb));
     }
+
+    /// Counts only: the devices' names are the user's.
+    #[test]
+    #[ignore = "reads this PC's paired devices"]
+    fn live_paired_devices_are_listed() {
+        let t = std::time::Instant::now();
+        let list = devices();
+        println!("paired: {}, connected: {}, audio: {}, took {} ms", list.len(), list.iter().filter(|d| d.connected).count(), list.iter().filter(|d| d.audio).count(), t.elapsed().as_millis());
+        let any = |aqs: &str| aep_find(aqs, &[ADDRESS]).len();
+        let paired = "System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True";
+        println!("classic, no address check: {}", any(&format!("System.Devices.Aep.ProtocolId:=\"{CLASSIC_PROTOCOL}\" AND {paired}")));
+        println!("any protocol paired: {}", any(paired));
+        let with_address = aep_find(paired, &[ADDRESS]).iter().filter(|d| lookup_string(d, ADDRESS).is_some()).count();
+        println!("any protocol paired with an address: {with_address}");
+    }
+
+    /// As the app asks: on a thread of its own, from a UI thread, with the
+    /// "just connected" watcher running. Counts only.
+    #[test]
+    #[ignore = "reads this PC's paired devices"]
+    fn live_paired_devices_are_listed_as_the_app_asks() {
+        let _queue = crate::ui_thread().unwrap();
+        let (tx, _rx) = crate::events::EventSender::new(windows::Win32::Foundation::HWND::default());
+        let _watch = crate::popups::sources::BluetoothWatch::new(tx).unwrap();
+        for round in 0..3 {
+            let (send, got) = std::sync::mpsc::channel();
+            let t = std::time::Instant::now();
+            crate::net::spawn("controls-list", move || {
+                let _ = send.send(devices().len());
+            });
+            let n = got.recv_timeout(std::time::Duration::from_secs(20));
+            println!("round {round}: {n:?} after {} ms", t.elapsed().as_millis());
+        }
+    }
 }
