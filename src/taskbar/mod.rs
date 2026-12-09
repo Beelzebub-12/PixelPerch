@@ -933,10 +933,7 @@ impl Host {
                 }
                 self.set_hover(i, self.bars[i].hit(x, y));
             }
-            WM_MOUSELEAVE => {
-                self.move_lens(i, None);
-                self.set_hover(i, None);
-            }
+            WM_MOUSELEAVE => self.on_bar_left(i),
             WM_MOUSEHOVER => self.on_bar_hover(i),
             WM_LBUTTONDBLCLK => {
                 let (x, y) = point(lp);

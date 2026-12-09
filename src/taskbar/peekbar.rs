@@ -70,7 +70,27 @@ impl Host {
     }
 
     pub(super) fn close_peek(&mut self) {
-        self.peek = None;
+        let Some(p) = self.peek.take() else { return };
+        // The dock stayed as it was for them (see `on_bar_left`).
+        let left = self.bars.get(p.bar).is_some_and(|b| !pointer_in(b.rect));
+        if left && self.hover.is_none() {
+            self.move_lens(p.bar, None);
+            self.bars[p.bar].show_hover(None, &self.theme);
+        }
+    }
+
+    /// The pointer left dock `i`. On its way to the button's previews, the
+    /// dock stays swollen and the button lit: going back and forth between
+    /// them would otherwise make it shrink and grow every time. The hover is
+    /// forgotten all the same, so coming back to the button tracks it again.
+    pub(super) fn on_bar_left(&mut self, i: usize) {
+        if self.peek.as_ref().is_some_and(|p| p.bar == i) {
+            self.hover = None;
+            self.tip.hide();
+            return;
+        }
+        self.move_lens(i, None);
+        self.set_hover(i, None);
     }
 
     /// Keeps open previews in step with the app's windows.
