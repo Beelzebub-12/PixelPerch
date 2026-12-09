@@ -189,6 +189,10 @@ struct Devices {
     list_slow: bool,
     /// Why the open page's list couldn't be read (e.g. location is off).
     list_error: Option<String>,
+    /// Pages whose list Windows has given once: opened again, it shows at
+    /// once while Windows is asked again (after Bluetooth is turned on that
+    /// takes up to half a minute).
+    known: Vec<DetailKind>,
 }
 
 impl Devices {
@@ -260,13 +264,21 @@ impl Devices {
                     List::Wifi(w.networks())
                 }))
             }
-            DetailKind::Bluetooth => Some(Box::new(|| List::Bluetooth(bluetooth::devices()))),
+            DetailKind::Bluetooth => Some(Box::new(|| {
+                #[cfg(test)]
+                std::thread::sleep(Duration::from_millis(tests::SLOW_LIST_MS.load(std::sync::atomic::Ordering::Relaxed)));
+                List::Bluetooth(bluetooth::devices())
+            })),
             DetailKind::Cast => Some(Box::new(|| List::Cast(network::cast_targets()))),
             DetailKind::Accessibility | DetailKind::Project => None,
         }
     }
 
     fn take(&mut self, list: List) {
+        let kind = list.kind();
+        if !self.known.contains(&kind) {
+            self.known.push(kind);
+        }
         match list {
             List::Wifi(got) => {
                 self.list_error = got.as_ref().err().cloned();
@@ -286,6 +298,14 @@ enum List {
 }
 
 impl List {
+    fn kind(&self) -> DetailKind {
+        match self {
+            List::Wifi(_) => DetailKind::Wifi,
+            List::Bluetooth(_) => DetailKind::Bluetooth,
+            List::Cast(_) => DetailKind::Cast,
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             List::Wifi(l) => l.as_ref().map_or(0, Vec::len),
@@ -316,6 +336,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         list_ready: false,
         list_slow: false,
         list_error: None,
+        known: Vec::new(),
     };
     d.brightness = d.display.brightness();
     let mut answered = 0;
@@ -395,18 +416,16 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
         }
         ControlAction::Detail(kind) => {
             d.detail = *kind;
-            d.asked = None;
+            // A list still on its way is waited for, not asked for again.
             d.list_error = None;
-            d.networks.clear();
-            d.bt.clear();
-            d.list_ready = false;
+            d.list_ready = kind.is_some_and(|k| d.known.contains(&k));
             d.list_slow = false;
             d.last_scan = None;
             d.refresh_list(true);
             Ok(())
         }
         ControlAction::Rescan => {
-            d.asked = None;
+            // One already on its way is the rescan.
             d.refresh_list(true);
             Ok(())
         }
@@ -526,6 +545,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How long Windows pretends to take for the Bluetooth list.
+    pub static SLOW_LIST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// Back and into the page again: the list it had shows at once, while
+    /// Windows is asked again (that can take 30 s after Bluetooth is turned
+    /// on). Counts only.
+    #[test]
+    #[ignore = "reads this PC's devices and switches"]
+    fn live_the_bluetooth_page_opened_again_shows_its_list_at_once() {
+        SLOW_LIST_MS.store(1500, std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = EventSender::new(windows::Win32::Foundation::HWND::default());
+        let s = Service::start(tx);
+        let next = || loop {
+            if let Ok(AppEvent::Controls(c)) = rx.recv_timeout(Duration::from_secs(5)) {
+                return c;
+            }
+        };
+        let _ = next();
+        s.act(ControlAction::Detail(Some(DetailKind::Bluetooth)));
+        let first = loop {
+            let c = next();
+            if c.list_ready {
+                break c.bt_devices.len();
+            }
+        };
+        s.act(ControlAction::Detail(None));
+        let _ = next();
+        s.act(ControlAction::Detail(Some(DetailKind::Bluetooth)));
+        let again = next();
+        println!("first: {first}, opened again: ready {}, devices {}", again.list_ready, again.bt_devices.len());
+        assert!(again.list_ready && again.bt_devices.len() == first);
     }
 
     #[test]

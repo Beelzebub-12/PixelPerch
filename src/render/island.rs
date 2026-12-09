@@ -57,9 +57,12 @@ pub struct IslandVisual {
     hwnd: isize,
     dev_compositor: windows::UI::Composition::Compositor,
     shoulders: Shoulders,
-    /// `at`: where the island is going in the window. The content stays
+    /// `at`: where the content's corner is in the window. The content stays
     /// there while the island's offset springs.
     anchor: CompositionPropertySet,
+    /// The content is drawn from the island's corner (see
+    /// `content_from_island`), not the window's.
+    content_from_island: bool,
     /// How long its animations take next to the usual ones.
     pace: f32,
 }
@@ -217,11 +220,19 @@ impl IslandVisual {
             dev_compositor: c.clone(),
             shoulders,
             anchor,
+            content_from_island: false,
             pace: 1.0,
         })
     }
 
     /// Makes its animations take `pace` times as long (1 is the usual).
+    /// The content is drawn from the island's own corner and goes where the
+    /// island goes (the notch, whose window has room for every size). Others
+    /// draw from the window's corner.
+    pub fn content_from_island(&mut self) {
+        self.content_from_island = true;
+    }
+
     pub fn set_pace(&mut self, pace: f32) {
         self.pace = pace.clamp(0.25, 4.0);
     }
@@ -271,7 +282,9 @@ impl IslandVisual {
         let (geo_off, geo_size) = body_clip(hang, size, radius, shoulder);
         let sh = if hang.is_some() { shoulder } else { 0.0 };
         self.shoulders.set_size(hang.unwrap_or(Edge::Top), sh)?;
-        self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
+        if self.content_from_island {
+            self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
+        }
         let c = &self.dev_compositor;
         if !animate {
             self.island.SetSize(size)?;
