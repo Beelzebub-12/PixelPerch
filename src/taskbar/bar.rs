@@ -285,6 +285,13 @@ fn contains(outer: RectI, inner: RectI) -> bool {
 
 const ZERO: Vector2 = Vector2 { x: 0.0, y: 0.0 };
 
+/// How much taller than its set size the dock always is (DIP): as tall as
+/// it grows under the pointer, whose room and corners look better, so it
+/// no longer shrinks back once the pointer leaves.
+fn rest_swell() -> f32 {
+    Lens::full(0.0).swell()
+}
+
 /// Whether the dock, gone down to `dock`, stays in its `window`: moving a
 /// window and the glass's new place inside it reach the screen a frame
 /// apart, and the dock jumped.
@@ -304,7 +311,7 @@ impl Bar {
         let (thick, gap) = (cfg.height_dip(), cfg.gap_dip());
         let notch = cfg.shape == BarShape::Notch;
         let hang = notch.then(|| edge_of(side));
-        let area = geometry::reserve_rect(mon.rect, mon.scale, thick, gap, side);
+        let area = geometry::reserve_rect(mon.rect, mon.scale, thick + rest_swell(), gap, side);
         let first = geometry::dock_rect(area, mon.scale, thick, gap, thick, side);
         let hwnd = create_window(first)?;
         let visual = match IslandVisual::new(dev, hwnd) {
@@ -352,14 +359,14 @@ impl Bar {
     /// change) and puts a drawn dock back in the middle of it.
     pub fn place(&mut self, dev: &RenderDevice) -> Result<()> {
         let s = self.monitor.scale;
-        self.area = geometry::reserve_rect(self.monitor.rect, s, self.thick, self.gap, self.side);
+        self.area = geometry::reserve_rect(self.monitor.rect, s, self.thick + rest_swell(), self.gap, self.side);
         // One surface big enough for any size the dock can take.
         let more = (Lens::full(0.0).swell() * s).ceil();
         let (mw, mh) = if self.side.is_vertical() { (more, 0.0) } else { (0.0, more) };
         self.visual.resize_content(dev, self.area.width() as f32 + mw, self.area.height() as f32 + mh)?;
         if self.dock.is_some() {
             self.lens = Lens::default();
-            let dock = self.dock_for(self.parts.len, 0.0);
+            let dock = self.dock_for(self.parts.len, rest_swell());
             self.rest = Some(dock);
             self.jump_to(dock)?;
         }
@@ -568,10 +575,10 @@ impl Bar {
             clock: scene.clock.is_some(),
             desktop: scene.desktop,
         };
-        let swell = self.lens.swell();
+        let swell = rest_swell();
         let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W * self.icons);
         let dock = self.dock_for(parts.len, swell);
-        let rest = self.dock_for(parts.len, 0.0);
+        let rest = dock;
         self.rest = Some(rest);
         let swollen = !self.lens.at_rest() || self.dock.is_some_and(|d| across(d, vertical) != across(rest, vertical));
         let res = if swollen { self.swell_to(dock, parts.len) } else { self.spring_to(dock) };
