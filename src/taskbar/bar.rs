@@ -35,6 +35,7 @@ use crate::config::{BarShape, Rgba, TaskbarCfg, Theme};
 use crate::controls::panel::battery_glyph;
 use crate::layout::{RectF, RectI};
 use crate::log;
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use crate::monitors::MonitorInfo;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
@@ -194,6 +195,8 @@ pub struct Bar {
     rest: Option<RectI>,
     /// A shrink is animating; the window follows when it ends.
     shrinking: bool,
+    /// Where the window takes the pointer, when not all of it (see `clip`).
+    clipped: Option<RectI>,
     /// Whether it makes way for windows (see `hide`).
     pub hiding: Hiding,
     /// Sliding into its edge; the window becomes a strip when it ends.
@@ -282,6 +285,19 @@ fn contains(outer: RectI, inner: RectI) -> bool {
 
 const ZERO: Vector2 = Vector2 { x: 0.0, y: 0.0 };
 
+/// Whether the dock, gone down to `dock`, stays in its `window`: moving a
+/// window and the glass's new place inside it reach the screen a frame
+/// apart, and the dock jumped.
+fn settles_in(window: RectI, dock: RectI, place: Place) -> bool {
+    place == Place::Out && contains(window, dock)
+}
+
+/// `dock` in the window's own coordinates, for the window's region: the
+/// pointer beside the dock goes to what is under it.
+fn region_in(dock: RectI, window: RectI) -> RectI {
+    RectI { left: dock.left - window.left, top: dock.top - window.top, right: dock.right - window.left, bottom: dock.bottom - window.top }
+}
+
 impl Bar {
     /// A dock on `side` of `mon`. It shows on its first draw.
     pub fn new(dev: &RenderDevice, mon: &MonitorInfo, cfg: &TaskbarCfg, side: Side) -> Result<Bar> {
@@ -317,6 +333,7 @@ impl Bar {
             dock: None,
             rest: None,
             shrinking: false,
+            clipped: None,
             hiding: Hiding::default(),
             tucking: false,
             edge_touched: false,
@@ -384,7 +401,38 @@ impl Bar {
         let r = if place == Place::Tucked { hide::strip_rect(r, self.monitor.rect, STRIP_PX, self.side) } else { r };
         self.rect = r;
         let show = if place == Place::Gone { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW };
-        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show) }
+        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show)? };
+        self.clip(None);
+        Ok(())
+    }
+
+    /// Lets the window take the pointer on `dock` only (or on all of it).
+    fn clip(&mut self, dock: Option<RectI>) {
+        if self.clipped == dock {
+            return;
+        }
+        self.clipped = dock;
+        unsafe {
+            // The window owns the region from here on.
+            let region = dock.map(|d| region_in(d, self.rect)).map(|r| CreateRectRgn(r.left, r.top, r.right, r.bottom));
+            if SetWindowRgn(self.hwnd, region, true) == 0 {
+                log::debug("taskbar region failed");
+            }
+        }
+    }
+
+    /// Puts the glass on `dock` at once, the window staying where it is when
+    /// it has room (see `settles_in`).
+    fn settle(&mut self, dock: RectI) -> Result<()> {
+        if !settles_in(self.rect, dock, self.hiding.place()) {
+            return self.jump_to(dock);
+        }
+        self.dock = Some(dock);
+        self.shrinking = false;
+        let (r, sh) = (self.radius_px(), self.shoulder_px());
+        self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, false)?;
+        self.clip(Some(dock));
+        Ok(())
     }
 
     /// A tucked dock's strip goes above other topmost windows again: one of
@@ -464,6 +512,8 @@ impl Bar {
         let (r, hang, sh) = (self.radius_px(), self.hang, self.shoulder_px());
         if contains(self.rect, dock) {
             self.shrinking = true;
+            // Growing back inside a window kept larger: all of it again.
+            self.clip(None);
             return self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, hang, sh, true);
         }
         // Growing: the glass starts where it was, inside the new window.
@@ -484,7 +534,7 @@ impl Bar {
             return Ok(false);
         }
         let Some(dock) = self.dock else { return Ok(false) };
-        self.jump_to(dock)?;
+        self.settle(dock)?;
         Ok(true)
     }
 
@@ -540,13 +590,15 @@ impl Bar {
     /// may still swell; back to its own size once it has gone down.
     fn swell_to(&mut self, dock: RectI, len: f32) -> Result<()> {
         if self.lens.at_rest() {
-            return self.jump_to(dock);
+            return self.settle(dock);
         }
         let window = self.dock_for(len, Lens::full(0.0).swell());
         self.dock = Some(dock);
         self.shrinking = false;
         if self.rect != window {
             self.set_window(window)?;
+        } else {
+            self.clip(None);
         }
         let (r, sh) = (self.radius_px(), self.shoulder_px());
         self.visual.set_shape(size_of_rect(dock), offset_in(dock, window), r, self.hang, sh, false)
@@ -1086,6 +1138,16 @@ mod tests {
         let win = RectI { left: 10, top: 447, right: 70, bottom: 633 };
         let cell = RectF { x: 0.0, y: 50.0, w: 48.0, h: 44.0 };
         assert_eq!(cell_on_screen(win, cell, 1.25), RectI { left: 10, top: 510, right: 70, bottom: 565 });
+    }
+
+    #[test]
+    fn a_dock_gone_down_stays_in_its_window_while_out() {
+        let window = RectI { left: 700, top: 1010, right: 1220, bottom: 1070 };
+        let rest = RectI { left: 760, top: 1016, right: 1160, bottom: 1070 };
+        assert!(settles_in(window, rest, Place::Out), "no window move: no jump");
+        assert!(!settles_in(rest, window, Place::Out), "bigger: the window must grow");
+        assert!(!settles_in(window, rest, Place::Tucked) && !settles_in(window, rest, Place::Gone));
+        assert_eq!(region_in(rest, window), RectI { left: 60, top: 6, right: 460, bottom: 60 });
     }
 
     #[test]

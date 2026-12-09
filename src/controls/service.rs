@@ -223,10 +223,13 @@ impl Devices {
         if self.asked.as_ref().is_none_or(|(k, _)| *k != kind) {
             let job = self.reader(kind, force)?;
             let (tx, rx) = channel();
+            log::debug(&format!("{kind:?} list asked"));
             crate::net::spawn("controls-list", move || {
                 let at = Instant::now();
-                let _ = tx.send(job());
-                log::debug(&format!("{kind:?} list took {} ms", at.elapsed().as_millis()));
+                let list = job();
+                // A count only: the names are the user's.
+                log::debug(&format!("{kind:?} list took {} ms, {} found", at.elapsed().as_millis(), list.len()));
+                let _ = tx.send(list);
             });
             self.asked = Some((kind, rx));
             self.asked_at = Some(Instant::now());
@@ -280,6 +283,16 @@ enum List {
     Wifi(Result<Vec<WifiNet>, String>),
     Bluetooth(Vec<BtDevice>),
     Cast(Vec<String>),
+}
+
+impl List {
+    fn len(&self) -> usize {
+        match self {
+            List::Wifi(l) => l.as_ref().map_or(0, Vec::len),
+            List::Bluetooth(l) => l.len(),
+            List::Cast(l) => l.len(),
+        }
+    }
 }
 
 /// Runs until the panel drops its `Service` (the channel disconnects).
