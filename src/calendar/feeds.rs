@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -54,14 +54,29 @@ struct Kept {
 }
 
 /// One calendar followed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Feed {
+    /// Its events are known by it, while the app runs.
+    id: u64,
     pub name: String,
     link: String,
     pub colour: Rgba,
     colour_index: usize,
-    /// Events found the last time; `None` before or when it couldn't be read.
+    /// Events found the last time it was read; `None` before.
     pub count: Option<usize>,
+}
+
+/// Without the link: it is secret.
+impl std::fmt::Debug for Feed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Feed").field("id", &self.id).field("name", &self.name).field("colour_index", &self.colour_index).field("count", &self.count).finish()
+    }
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn new_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Where adding a link stands, for Settings.
@@ -86,8 +101,8 @@ struct State {
     /// The calendars were read from disk.
     loaded: bool,
     feeds: Vec<Feed>,
-    /// Each with the feed it came from.
-    events: Vec<(usize, Event)>,
+    /// Each with the id of the feed it came from.
+    events: Vec<(u64, Event)>,
     check: Check,
 }
 
@@ -134,13 +149,23 @@ fn load() -> Vec<Feed> {
     kept.into_iter()
         .filter_map(|k| {
             let link = secret::unseal(&k.link)?;
-            Some(Feed { name: k.name, link, colour: COLOURS[k.colour % COLOURS.len()], colour_index: k.colour, count: None })
+            Some(Feed { id: new_id(), name: k.name, link, colour: COLOURS[k.colour % COLOURS.len()], colour_index: k.colour, count: None })
         })
         .collect()
 }
 
 fn save(feeds: &[Feed]) {
-    let kept: Vec<Kept> = feeds.iter().filter_map(|f| Some(Kept { name: f.name.clone(), link: secret::seal(&f.link)?, colour: f.colour_index })).collect();
+    let kept: Vec<Kept> = feeds
+        .iter()
+        .filter_map(|f| {
+            let link = secret::seal(&f.link);
+            if link.is_none() {
+                // Never the link itself.
+                log::debug(&format!("sealing the link of calendar {} failed: it isn't kept", f.id));
+            }
+            Some(Kept { name: f.name.clone(), link: link?, colour: f.colour_index })
+        })
+        .collect();
     if let Err(e) = kept::save(&file(), &kept) {
         log::debug(&format!("keeping the calendars failed: {e}"));
     }
@@ -203,30 +228,53 @@ fn fetch(link: &str) -> Result<(Option<String>, Vec<Event>), Check> {
 }
 
 fn fetch_all() {
-    let feeds: Vec<(usize, String)> = state().feeds.iter().map(|f| f.link.clone()).enumerate().collect();
-    let mut events = Vec::new();
-    let mut counts = Vec::new();
-    for (i, link) in feeds {
-        match fetch(&link) {
-            Ok((_, list)) => {
-                counts.push((i, Some(list.len())));
-                events.extend(list.into_iter().map(|e| (i, e)));
-            }
-            Err(_) => {
+    let feeds: Vec<(u64, String)> = state().feeds.iter().map(|f| (f.id, f.link.clone())).collect();
+    let fetched = feeds
+        .into_iter()
+        .map(|(id, link)| {
+            let found = fetch(&link).map(|(_, list)| list);
+            if found.is_err() {
                 // The link is secret: never in the log.
-                log::debug(&format!("calendar {i} couldn't be read"));
-                counts.push((i, None));
+                log::debug(&format!("calendar {id} couldn't be read"));
             }
-        }
+            (id, found)
+        })
+        .collect();
+    apply(&mut state(), fetched);
+}
+
+/// Takes in what was fetched: for calendars still followed only (one may
+/// have been removed meanwhile), and one that couldn't be read keeps the
+/// events it had.
+fn apply(s: &mut State, fetched: Vec<(u64, Result<Vec<Event>, Check>)>) {
+    for (id, found) in fetched {
+        let Ok(list) = found else { continue };
+        let Some(feed) = s.feeds.iter_mut().find(|f| f.id == id) else { continue };
+        feed.count = Some(list.len());
+        s.events.retain(|(of, _)| *of != id);
+        s.events.extend(list.into_iter().map(|e| (id, e)));
     }
-    let mut s = state();
-    // Read again: one may have been removed meanwhile.
-    if s.feeds.len() == counts.len() {
-        for (i, c) in counts {
-            s.feeds[i].count = c;
-        }
-        s.events = events;
+}
+
+/// Stops following calendar `i` and forgets its events, not the others'.
+fn drop_feed(s: &mut State, i: usize) -> bool {
+    if i >= s.feeds.len() {
+        return false;
     }
+    let id = s.feeds.remove(i).id;
+    s.events.retain(|(of, _)| *of != id);
+    true
+}
+
+/// Whether one more calendar, behind `link`, can be followed.
+fn room_for(feeds: &[Feed], link: &str) -> Result<(), Check> {
+    if feeds.iter().any(|f| f.link == link) {
+        return Err(Check::Already);
+    }
+    if feeds.len() >= MOST_FEEDS {
+        return Err(Check::TooMany);
+    }
+    Ok(())
 }
 
 /// The link as fetched: webcal:// is https://, and nothing else is taken.
@@ -269,25 +317,30 @@ pub fn add(text: &str) {
     };
     {
         let mut s = state();
-        if s.feeds.iter().any(|f| f.link == link) {
-            s.check = Check::Already;
+        if s.check == Check::Checking {
+            // One at a time.
             return;
         }
-        if s.feeds.len() >= MOST_FEEDS {
-            s.check = Check::TooMany;
+        s.check = match room_for(&s.feeds, &link) {
+            Ok(()) => Check::Checking,
+            Err(why) => why,
+        };
+        if s.check != Check::Checking {
             return;
         }
-        s.check = Check::Checking;
     }
     net::spawn("calendar check", move || {
         let found = fetch(&link);
         let mut s = state();
-        s.check = match found {
+        // Asked again: the list may have changed while it was read.
+        s.check = match found.and_then(|f| room_for(&s.feeds, &link).map(|()| f)) {
             Ok((name, events)) => {
                 let name = name.unwrap_or_else(|| name_from_link(&link));
                 let colour_index = free_colour(&s.feeds);
                 let count = events.len();
-                s.feeds.push(Feed { name: name.clone(), link, colour: COLOURS[colour_index], colour_index, count: Some(count) });
+                let id = new_id();
+                s.feeds.push(Feed { id, name: name.clone(), link, colour: COLOURS[colour_index], colour_index, count: Some(count) });
+                s.events.extend(events.into_iter().map(|e| (id, e)));
                 save(&s.feeds);
                 Check::Found { name, events: count }
             }
@@ -301,14 +354,13 @@ pub fn add(text: &str) {
 /// Stops following calendar `i`; its link is forgotten.
 pub fn remove(i: usize) {
     let mut s = state();
-    if i >= s.feeds.len() {
+    if !drop_feed(&mut s, i) {
         return;
     }
-    s.feeds.remove(i);
     save(&s.feeds);
-    s.events.clear();
     s.check = Check::Idle;
     drop(s);
+    // So the calendar shows it gone.
     wake();
 }
 
@@ -329,8 +381,8 @@ fn touches(start: i64, end: i64, d: Day) -> bool {
 /// The events on day `d`, in their calendar's colour: all-day ones first.
 pub fn on(d: Day) -> Vec<(Rgba, Event)> {
     let s = state();
-    let colour = |i: usize| s.feeds.get(i).map_or(COLOURS[0], |f| f.colour);
-    let mut out: Vec<(Rgba, Event)> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(i, e)| (colour(*i), e.clone())).collect();
+    let colour = |id: u64| s.feeds.iter().find(|f| f.id == id).map_or(COLOURS[0], |f| f.colour);
+    let mut out: Vec<(Rgba, Event)> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(id, e)| (colour(*id), e.clone())).collect();
     out.sort_by_key(|(_, e)| (!e.all_day, e.start));
     out
 }
@@ -338,10 +390,8 @@ pub fn on(d: Day) -> Vec<(Rgba, Event)> {
 /// The colours of the calendars with events on day `d`, once each.
 pub fn colours_on(d: Day) -> Vec<Rgba> {
     let s = state();
-    let mut seen: Vec<usize> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(i, _)| *i).collect();
-    seen.sort_unstable();
-    seen.dedup();
-    seen.into_iter().filter_map(|i| s.feeds.get(i).map(|f| f.colour)).collect()
+    let seen: HashSet<u64> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(id, _)| *id).collect();
+    s.feeds.iter().filter(|f| seen.contains(&f.id)).map(|f| f.colour).collect()
 }
 
 /// Calendars and events as if fetched, for pictures.
@@ -349,13 +399,24 @@ pub fn colours_on(d: Day) -> Vec<Rgba> {
 pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.loaded = true;
-    s.feeds = names.iter().enumerate().map(|(i, n)| Feed { name: (*n).into(), link: String::new(), colour: COLOURS[i], colour_index: i, count: Some(events.iter().filter(|(f, _)| *f == i).count()) }).collect();
-    s.events = events;
+    s.feeds = names.iter().enumerate().map(|(i, n)| Feed { id: i as u64, name: (*n).into(), link: String::new(), colour: COLOURS[i], colour_index: i, count: Some(events.iter().filter(|(f, _)| *f == i).count()) }).collect();
+    s.events = events.into_iter().map(|(i, e)| (i as u64, e)).collect();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "fetches Google's public holiday calendar"]
+    fn live_a_public_google_calendar_reads() {
+        let link = normal_link("https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics").unwrap();
+        let t = Instant::now();
+        let (name, events) = fetch(&link).expect("read");
+        println!("name given: {}, events: {}, all day: {}, took {} ms", name.is_some(), events.len(), events.iter().filter(|e| e.all_day).count(), t.elapsed().as_millis());
+        assert!(!events.is_empty() && events.iter().all(|e| e.all_day && e.end > e.start));
+        assert!(matches!(fetch("https://calendar.google.com/"), Err(Check::NotCalendar | Check::NoAnswer)));
+    }
 
     #[test]
     fn only_web_links_are_taken_and_webcal_is_https() {
@@ -404,9 +465,66 @@ mod tests {
         assert!(touches(midnight, midnight, d), "no length at all");
     }
 
+    fn followed(id: u64, link: &str) -> Feed {
+        Feed { id, name: format!("f{id}"), link: link.into(), colour: COLOURS[id as usize % COLOURS.len()], colour_index: id as usize, count: None }
+    }
+
+    fn three() -> State {
+        State { loaded: true, feeds: vec![followed(1, "https://a.com/1"), followed(2, "https://a.com/2"), followed(3, "https://a.com/3")], events: Vec::new(), check: Check::Idle }
+    }
+
+    fn ids_of(s: &State) -> Vec<(u64, i64)> {
+        s.events.iter().map(|(id, e)| (*id, e.start)).collect()
+    }
+
+    #[test]
+    fn a_calendar_removed_while_fetching_takes_no_one_elses_events() {
+        let mut s = three();
+        let fetched = vec![(1, Ok(vec![ev(10, false)])), (2, Ok(vec![ev(20, false)])), (3, Ok(vec![ev(30, false)]))];
+        drop_feed(&mut s, 1);
+        apply(&mut s, fetched);
+        assert_eq!(ids_of(&s), [(1, 10), (3, 30)]);
+        assert_eq!(s.feeds.iter().map(|f| f.count).collect::<Vec<_>>(), [Some(1), Some(1)]);
+    }
+
+    #[test]
+    fn a_calendar_that_cant_be_read_keeps_its_last_events() {
+        let mut s = three();
+        apply(&mut s, vec![(1, Ok(vec![ev(10, false)])), (2, Ok(vec![ev(20, false), ev(21, false)]))]);
+        apply(&mut s, vec![(1, Err(Check::NoAnswer)), (2, Ok(vec![ev(22, false)]))]);
+        assert_eq!(ids_of(&s), [(1, 10), (2, 22)]);
+        assert_eq!(s.feeds[0].count, Some(1), "still the last count");
+    }
+
+    #[test]
+    fn removing_a_calendar_leaves_the_others_events() {
+        let mut s = three();
+        apply(&mut s, vec![(1, Ok(vec![ev(10, false)])), (2, Ok(vec![ev(20, false)])), (3, Ok(vec![ev(30, false)]))]);
+        drop_feed(&mut s, 0);
+        assert_eq!(ids_of(&s), [(2, 20), (3, 30)]);
+        drop_feed(&mut s, 9);
+        assert_eq!(s.feeds.len(), 2, "no such calendar: nothing happens");
+    }
+
+    #[test]
+    fn the_same_link_twice_or_one_too_many_is_refused() {
+        let s = three();
+        assert_eq!(room_for(&s.feeds, "https://a.com/2"), Err(Check::Already));
+        assert_eq!(room_for(&s.feeds, "https://a.com/4"), Ok(()));
+        let full: Vec<Feed> = (0..MOST_FEEDS as u64).map(|i| followed(i, &format!("https://b.com/{i}"))).collect();
+        assert_eq!(room_for(&full, "https://a.com/4"), Err(Check::TooMany));
+    }
+
+    #[test]
+    fn a_calendars_secret_link_is_never_printed() {
+        let f = followed(1, "https://calendar.google.com/private-secret123/basic.ics");
+        let shown = format!("{f:?}");
+        assert!(!shown.contains("secret123") && shown.contains("f1"), "{shown}");
+    }
+
     #[test]
     fn each_calendar_gets_a_colour_of_its_own() {
-        let feed = |c: usize| Feed { name: String::new(), link: String::new(), colour: COLOURS[c], colour_index: c, count: None };
+        let feed = |c: usize| Feed { id: c as u64, name: String::new(), link: String::new(), colour: COLOURS[c], colour_index: c, count: None };
         assert_eq!(free_colour(&[]), 0);
         assert_eq!(free_colour(&[feed(0), feed(2)]), 1);
         let all: Vec<Feed> = (0..COLOURS.len()).map(feed).collect();

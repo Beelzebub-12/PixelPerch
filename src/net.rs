@@ -3,9 +3,9 @@
 //! Windows' web cache; what is kept, the callers keep in the data folder.
 
 use windows::Foundation::Uri;
-use windows::Storage::Streams::DataReader;
+use windows::Storage::Streams::{DataReader, InputStreamOptions};
 use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
-use windows::Web::Http::{HttpClient, HttpResponseMessage};
+use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpResponseMessage};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{HSTRING, Result};
 
@@ -51,20 +51,46 @@ impl Net {
 
     /// The answer's bytes, when there are at most `most` of them.
     pub fn bytes_up_to(&self, url: &str, most: u32) -> Result<Option<Vec<u8>>> {
-        let Some(resp) = self.get(url)? else { return Ok(None) };
+        // Only the headers first: the body is read below, a piece at a time.
+        let resp = self.0.GetWithOptionAsync(&Uri::CreateUri(&HSTRING::from(url))?, HttpCompletionOption::ResponseHeadersRead)?.join()?;
+        if !resp.IsSuccessStatusCode()? {
+            return Ok(None);
+        }
         // Refused before reading, when the server says how long it is.
         let said = resp.Content()?.Headers()?.ContentLength().ok().and_then(|n| n.Value().ok());
         if said.is_some_and(|n| n > u64::from(most)) {
             return Ok(None);
         }
-        let buf = resp.Content()?.ReadAsBufferAsync()?.join()?;
-        let len = buf.Length()?;
-        if len > most {
+        let reader = DataReader::CreateDataReader(&resp.Content()?.ReadAsInputStreamAsync()?.join()?)?;
+        reader.SetInputStreamOptions(InputStreamOptions::Partial)?;
+        read_capped(
+            || {
+                let n = reader.LoadAsync(PIECE)?.join()?;
+                let mut piece = vec![0u8; n as usize];
+                reader.ReadBytes(&mut piece)?;
+                Ok(piece)
+            },
+            most,
+        )
+    }
+}
+
+/// How much of an answer is read at a time.
+const PIECE: u32 = 64 * 1024;
+
+/// The pieces `next` gives until an empty one, or `None` as soon as they
+/// come to more than `most` bytes (the rest is never read).
+fn read_capped(mut next: impl FnMut() -> Result<Vec<u8>>, most: u32) -> Result<Option<Vec<u8>>> {
+    let mut out = Vec::new();
+    loop {
+        let piece = next()?;
+        if piece.is_empty() {
+            return Ok(Some(out));
+        }
+        out.extend_from_slice(&piece);
+        if out.len() > most as usize {
             return Ok(None);
         }
-        let mut out = vec![0u8; len as usize];
-        DataReader::FromBuffer(&buf)?.ReadBytes(&mut out)?;
-        Ok(Some(out))
     }
 }
 
@@ -95,6 +121,22 @@ pub fn url_encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_too_long_is_given_up_without_reading_the_rest() {
+        let mut asked = 0;
+        let got = read_capped(
+            || {
+                asked += 1;
+                Ok(vec![7u8; 4])
+            },
+            10,
+        );
+        assert_eq!(got.unwrap(), None);
+        assert_eq!(asked, 3, "stopped at the chunk that went over");
+        let mut parts = vec![vec![1u8, 2], vec![3], vec![]].into_iter();
+        assert_eq!(read_capped(|| Ok(parts.next().unwrap_or_default()), 3).unwrap(), Some(vec![1, 2, 3]), "exactly the most is fine");
+    }
 
     #[test]
     fn query_values_are_percent_encoded() {
