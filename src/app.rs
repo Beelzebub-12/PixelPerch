@@ -678,6 +678,9 @@ impl App {
 
     /// A shape animation finished: fade the closed island's content back in.
     fn finish_shrink(&mut self) {
+        if let Err(e) = self.visual.settle_content() {
+            log::debug(&format!("content settle failed: {e}"));
+        }
         if self.size != SizeClass::Expanded {
             self.redraw();
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);

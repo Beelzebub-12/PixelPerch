@@ -63,6 +63,11 @@ pub struct IslandVisual {
     /// The content is drawn from the island's corner (see
     /// `content_from_island`), not the window's.
     content_from_island: bool,
+    /// Where the content goes once a shrink has settled (`settle_content`):
+    /// it stays put while it fades out.
+    content_after: Option<Vector3>,
+    /// The island's size as last set.
+    shape_size: Vector2,
     /// How long its animations take next to the usual ones.
     pace: f32,
 }
@@ -221,6 +226,8 @@ impl IslandVisual {
             shoulders,
             anchor,
             content_from_island: false,
+            content_after: None,
+            shape_size: Vector2 { x: 0.0, y: 0.0 },
             pace: 1.0,
         })
     }
@@ -231,6 +238,14 @@ impl IslandVisual {
     /// draw from the window's corner.
     pub fn content_from_island(&mut self) {
         self.content_from_island = true;
+    }
+
+    /// A shrink has settled: the content goes where the island now is.
+    pub fn settle_content(&mut self) -> Result<()> {
+        match self.content_after.take() {
+            Some(at) => self.anchor.InsertVector3(&HSTRING::from("at"), at),
+            None => Ok(()),
+        }
     }
 
     pub fn set_pace(&mut self, pace: f32) {
@@ -283,8 +298,15 @@ impl IslandVisual {
         let sh = if hang.is_some() { shoulder } else { 0.0 };
         self.shoulders.set_size(hang.unwrap_or(Edge::Top), sh)?;
         if self.content_from_island {
-            self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
+            let shrinks = animate && size.x * size.y < self.shape_size.x * self.shape_size.y;
+            if shrinks {
+                self.content_after = Some(off3);
+            } else {
+                self.content_after = None;
+                self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
+            }
         }
+        self.shape_size = size;
         let c = &self.dev_compositor;
         if !animate {
             self.island.SetSize(size)?;
