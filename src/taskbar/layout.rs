@@ -57,8 +57,9 @@ pub struct Contents {
     pub clock: bool,
 }
 
-/// Lays out a dock `thick` DIPs thick that may be at most `max_len` long.
-pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents) -> DockParts {
+/// Lays out a dock `thick` DIPs thick that may be at most `max_len` long,
+/// with Start's and the apps' buttons `button` long.
+pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents, button: f32) -> DockParts {
     let Contents { search, tasks, tray, chevron, mic, battery, clock } = contents;
     let cell = |at: f32, size: f32| {
         if vertical { RectF { x: 0.0, y: at, w: thick, h: size } } else { RectF { x: at, y: 0.0, w: size, h: thick } }
@@ -70,14 +71,14 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents)
     let divider_len = if tray > 0 || chevron || mic || battery || clock { DIVIDER } else { 0.0 };
     let mic_len = if mic { TRAY_W } else { 0.0 };
     let tail = divider_len + if chevron { CHEVRON_W } else { 0.0 } + TRAY_W * tray as f32 + mic_len + battery_len + clock_len;
-    let search_len = if search { BUTTON_W } else { 0.0 };
-    let fixed = DOCK_PAD + BUTTON_W + search_len + tail + DOCK_PAD;
+    let search_len = if search { button } else { 0.0 };
+    let fixed = DOCK_PAD + button + search_len + tail + DOCK_PAD;
 
     // When the apps don't fit, keep a slot for "more".
-    let (shown, more) = if fixed + BUTTON_W * tasks as f32 <= max_len {
+    let (shown, more) = if fixed + button * tasks as f32 <= max_len {
         (tasks, false)
     } else {
-        ((((max_len - fixed - BUTTON_W) / BUTTON_W).floor().max(0.0) as usize).min(tasks), true)
+        ((((max_len - fixed - button) / button).floor().max(0.0) as usize).min(tasks), true)
     };
 
     let mut at = DOCK_PAD;
@@ -86,10 +87,10 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents)
         at += size;
         r
     };
-    let start = take(BUTTON_W);
+    let start = take(button);
     let search = search.then(|| take(search_len));
-    let task_cells = (0..shown).map(|_| take(BUTTON_W)).collect();
-    let more = more.then(|| take(BUTTON_W));
+    let task_cells = (0..shown).map(|_| take(button)).collect();
+    let more = more.then(|| take(button));
     let divider = take(divider_len);
     let chevron = chevron.then(|| take(CHEVRON_W));
     let tray_cells = (0..tray).map(|_| take(TRAY_W)).collect();
@@ -130,56 +131,56 @@ mod tests {
     #[test]
     fn dock_is_as_long_as_its_contents() {
         let all = Contents { search: false, tasks: 3, tray: 1, chevron: true, mic: true, battery: true, clock: true };
-        let p = layout_dock(48.0, 1536.0, false, all);
+        let p = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
         assert_eq!(p.len, 391.0);
         assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 114.0, 150.0, Some(311.0)));
         // The microphone sits between the tray icons and the battery.
         assert_eq!(p.mic.map(|m| (m.x, m.w)), Some((219.0, TRAY_W)));
         // Without the clock it ends after the battery.
-        let p = layout_dock(48.0, 1536.0, false, Contents { clock: false, ..all });
+        let p = layout_dock(48.0, 1536.0, false, Contents { clock: false, ..all }, BUTTON_W);
         assert_eq!((p.len, p.clock), (317.0, None));
-        let p = layout_dock(48.0, 1536.0, false, Contents { mic: false, ..all });
+        let p = layout_dock(48.0, 1536.0, false, Contents { mic: false, ..all }, BUTTON_W);
         assert_eq!((p.len, p.mic), (361.0, None));
     }
 
     #[test]
     fn search_comes_right_after_start_and_the_apps_make_room() {
-        let p = layout_dock(48.0, 1536.0, false, Contents { search: true, tasks: 2, ..ENDS });
-        let without = layout_dock(48.0, 1536.0, false, Contents { tasks: 2, ..ENDS });
+        let p = layout_dock(48.0, 1536.0, false, Contents { search: true, tasks: 2, ..ENDS }, BUTTON_W);
+        let without = layout_dock(48.0, 1536.0, false, Contents { tasks: 2, ..ENDS }, BUTTON_W);
         assert_eq!((p.search.map(|s| s.x), p.tasks[0].x, p.len), (Some(42.0), 78.0, without.len + BUTTON_W));
         assert_eq!(p.moved(10.0, 0.0).search.map(|s| s.x), Some(52.0));
         // A full dock still ends at the side.
-        let p = layout_dock(48.0, 600.0, false, Contents { search: true, tasks: 30, ..ENDS });
+        let p = layout_dock(48.0, 600.0, false, Contents { search: true, tasks: 30, ..ENDS }, BUTTON_W);
         assert!(p.len <= 600.0 && p.more.is_some());
     }
 
     #[test]
     fn with_only_apps_there_is_no_divider() {
-        let p = layout_dock(48.0, 1536.0, false, Contents { tasks: 1, ..Contents::default() });
+        let p = layout_dock(48.0, 1536.0, false, Contents { tasks: 1, ..Contents::default() }, BUTTON_W);
         assert_eq!((p.divider.w, p.len), (0.0, 84.0));
     }
 
     #[test]
     fn crowded_dock_stops_at_the_side_and_shows_more() {
-        let p = layout_dock(48.0, 600.0, false, Contents { tasks: 30, ..ENDS });
+        let p = layout_dock(48.0, 600.0, false, Contents { tasks: 30, ..ENDS }, BUTTON_W);
         assert!(p.len <= 600.0 && p.more.is_some() && p.tasks.len() < 30);
     }
 
     #[test]
     fn vertical_dock_runs_top_to_bottom() {
-        let p = layout_dock(48.0, 864.0, true, Contents { tasks: 2, ..ENDS });
+        let p = layout_dock(48.0, 864.0, true, Contents { tasks: 2, ..ENDS }, BUTTON_W);
         assert_eq!(p.start, RectF { x: 0.0, y: 6.0, w: 48.0, h: 36.0 });
         assert_eq!((p.battery.map(|b| b.h), p.clock.map(|c| c.h), p.len), (Some(40.0), Some(40.0), 213.0));
     }
 
     #[test]
     fn no_battery_means_no_battery_cell() {
-        assert!(layout_dock(48.0, 1536.0, false, Contents::default()).battery.is_none());
+        assert!(layout_dock(48.0, 1536.0, false, Contents::default(), BUTTON_W).battery.is_none());
     }
 
     #[test]
     fn moved_parts_keep_their_sizes() {
-        let p = layout_dock(48.0, 1536.0, false, Contents { tasks: 1, ..ENDS });
+        let p = layout_dock(48.0, 1536.0, false, Contents { tasks: 1, ..ENDS }, BUTTON_W);
         let m = p.moved(10.0, 2.0);
         assert_eq!(m.start, RectF { x: 16.0, y: 2.0, w: 36.0, h: 48.0 });
         assert_eq!((m.tasks[0].x, m.len), (52.0, p.len));
@@ -188,6 +189,6 @@ mod tests {
 
     #[test]
     fn zero_tasks_still_place_the_start_button() {
-        assert_eq!(layout_dock(48.0, 1536.0, false, ENDS).start.w, 36.0);
+        assert_eq!(layout_dock(48.0, 1536.0, false, ENDS, BUTTON_W).start.w, 36.0);
     }
 }

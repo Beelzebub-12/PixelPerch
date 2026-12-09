@@ -29,7 +29,7 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 use super::geometry::{self, Side};
 use super::hide::{self, Hiding, Place};
 use super::drop;
-use super::layout::{Contents, DockParts, layout_dock};
+use super::layout::{BUTTON_W, Contents, DockParts, layout_dock};
 use super::lens::{GROWTH, Lens};
 use crate::config::{BarShape, Rgba, TaskbarCfg, Theme};
 use crate::controls::panel::battery_glyph;
@@ -79,6 +79,8 @@ const BATTERY_ICON: f32 = 16.0;
 const BATTERY_GAP: f32 = 3.0;
 /// App icons (DIP).
 pub const ICON: f32 = 20.0;
+/// Space between a larger icon and the edge of its highlight, together.
+const ICON_ROOM: f32 = 6.0;
 /// A tray icon (Windows' small icon size) and the "^" arrow.
 pub const TRAY_ICON: f32 = 16.0;
 const CHEVRON: f32 = 12.0;
@@ -197,6 +199,8 @@ pub struct Bar {
     pub side: Side,
     /// Thickness and gap from the screen edge (DIP).
     thick: f32,
+    /// How large the app icons are, as far as the thickness allows.
+    icons: f32,
     gap: f32,
     /// The edge a notch dock hangs from; `None` for an island.
     hang: Option<Edge>,
@@ -312,6 +316,7 @@ impl Bar {
             edge_touched: false,
             side,
             thick,
+            icons: icon_scale(cfg.icon_scale(), thick),
             gap,
             hang,
         };
@@ -507,7 +512,7 @@ impl Bar {
             clock: scene.clock.is_some(),
         };
         let swell = self.lens.swell();
-        let parts = layout_dock(self.thick + swell, span, vertical, contents);
+        let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W * self.icons);
         let dock = self.dock_for(parts.len, swell);
         let rest = self.dock_for(parts.len, 0.0);
         self.rest = Some(rest);
@@ -552,7 +557,7 @@ impl Bar {
             w: dock.width() as f32 / s - 2.0 * dx,
             h: dock.height() as f32 / s - 2.0 * dy,
         };
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s };
+        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, icons: self.icons };
         let res = draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| paint(p, &self.parts, body, scene, &look));
         if let Err(e) = res {
             log::debug(&format!("taskbar draw failed: {e}"));
@@ -571,11 +576,12 @@ impl Bar {
                 Some(t) => RectF { y: 0.0, h: t, ..*r },
                 None => *r,
             };
-            let grows = matches!(hit, BarHit::Start | BarHit::Search | BarHit::Task(_)) && full.is_some();
+            let app = matches!(hit, BarHit::Start | BarHit::Search | BarHit::Task(_));
+            let grows = app && full.is_some();
             let r = match hit {
                 BarHit::Battery if !vertical => wide_highlight(cell, self.side, HIGHLIGHT),
                 BarHit::Battery | BarHit::Clock => wide_highlight(cell, self.side, self.thick - 2.0 * WIDE_INSET),
-                _ => highlight_rect(cell, self.side, if grows { 1.0 + GROWTH } else { 1.0 }),
+                _ => highlight_rect(cell, self.side, if grows { 1.0 + GROWTH } else { 1.0 } * if app { self.icons } else { 1.0 }),
             };
             RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
         });
@@ -709,13 +715,15 @@ struct Look<'a> {
     side: Side,
     lens: Lens,
     hair: f32,
+    /// The icon size chosen (see `icon_scale`).
+    icons: f32,
 }
 
 impl Look<'_> {
-    /// How much an icon in `cell` has grown.
+    /// How much an icon in `cell` has grown: its size, and the pointer.
     fn zoom(&self, cell: RectF) -> f32 {
         let (centre, len) = if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) };
-        self.lens.scale(centre, len)
+        self.icons * self.lens.scale(centre, len)
     }
 }
 
@@ -733,7 +741,7 @@ fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &BarScene, look
         task(p, *cell, t, scene.accent, look);
     }
     if let Some(more) = parts.more {
-        p.icon(GLYPH_MORE, more, ICON * 0.75, theme.text);
+        p.icon(GLYPH_MORE, more, ICON * 0.75 * look.icons, theme.text);
     }
     let faint = Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x50);
     let d = parts.divider;
@@ -827,6 +835,13 @@ fn wide_highlight(cell: RectF, side: Side, thick: f32) -> RectF {
 fn battery_spots(cell: RectF, text_w: f32) -> (RectF, f32) {
     let x = cell.x + (cell.w - BATTERY_ICON - BATTERY_GAP - text_w) / 2.0;
     (RectF { x, w: BATTERY_ICON, ..cell }, x + BATTERY_ICON + BATTERY_GAP)
+}
+
+/// The icon size chosen, made smaller where the dock is too thin for it:
+/// the grown icon keeps a little space inside its highlight.
+fn icon_scale(chosen: f32, thick: f32) -> f32 {
+    let room = (thick - 2.0 * HIGHLIGHT_EDGE - ICON_ROOM) / ICON;
+    chosen.min(room).max(1.0)
 }
 
 /// The running pill: centred along the cell, midway between the screen-edge
@@ -948,7 +963,7 @@ mod tests {
 
     #[test]
     fn hits_find_the_part_under_the_pointer() {
-        let parts = layout_dock(48.0, 1536.0, false, Contents { battery: true, clock: true, ..Contents::default() });
+        let parts = layout_dock(48.0, 1536.0, false, Contents { battery: true, clock: true, ..Contents::default() }, BUTTON_W);
         let hits = hits_of(&parts);
         assert_eq!(hit_at(&hits, parts.start.x + 1.0, 24.0), Some(BarHit::Start));
         assert_eq!(hit_at(&hits, parts.battery.unwrap().x + 1.0, 24.0), Some(BarHit::Battery));
@@ -991,6 +1006,25 @@ mod tests {
         }
         // Narrow tray cells keep a gap between neighbours.
         assert_eq!(highlight_rect(RectF { x: 0.0, y: 0.0, w: 40.0, h: 30.0 }, Side::Left, 1.0).w, 26.0);
+    }
+
+    #[test]
+    fn larger_icons_fit_in_the_dock_and_their_highlight() {
+        assert_eq!(icon_scale(1.0, 48.0), 1.0);
+        assert_eq!(icon_scale(1.3, 48.0), 1.3);
+        // A thin dock has no room for them; never smaller than usual.
+        assert_eq!(icon_scale(1.5, 32.0), 1.0);
+        for thick in [32.0, 40.0, 48.0, 72.0] {
+            for chosen in [1.0, 1.2, 1.5] {
+                let k = icon_scale(chosen, thick);
+                let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W * k, h: thick };
+                let (hl, icon) = (highlight_rect(cell, Side::Bottom, k), centred(cell, ICON * k));
+                assert!(hl.y >= HIGHLIGHT_EDGE && hl.y + hl.h <= thick - HIGHLIGHT_EDGE, "{thick} {chosen}");
+                if k > 1.0 {
+                    assert!(icon.x >= hl.x + 2.9 && icon.y >= hl.y + 2.9, "{thick} {chosen}: {hl:?} {icon:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1053,10 +1087,10 @@ mod tests {
             flashing: false,
         };
         let contents = Contents { search: true, tasks: 8, tray: 0, chevron: true, mic: true, battery: true, clock: true };
-        let w = layout_dock(THICK, 1200.0, false, contents).len.ceil();
+        let w = layout_dock(THICK, 1200.0, false, contents, BUTTON_W).len.ceil();
         let lens = lens(w);
         let thick = THICK + lens.swell();
-        let parts = layout_dock(thick, 1200.0, false, contents).moved(0.0, h - thick);
+        let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W).moved(0.0, h - thick);
         shot::clear(name, w as u32, h as u32, |p| {
             let tasks = vec![
                 app(p, '\u{E8B7}', Rgba(0xEA, 0xB3, 0x08, 0xFF), (true, false), None),
@@ -1080,7 +1114,7 @@ mod tests {
                 tray: Vec::new(),
                 chevron: Some(false),
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5 };
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0 };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
     }
