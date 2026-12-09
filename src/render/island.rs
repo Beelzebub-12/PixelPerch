@@ -77,7 +77,9 @@ const SLIDE_FADE_MS: i64 = 200;
 
 /// Puts a property somewhere at once. Setting it plainly is ignored while a
 /// spring still moves it, even after `StopAnimation`: it stays wherever the
-/// spring had taken it. An animation that stands still takes over for sure.
+/// spring had taken it. An animation that stands still takes over for sure,
+/// but a spring started at once after it starts from the plain value: set
+/// both.
 fn at_once2(c: &Compositor, v: Vector2) -> Result<Vector2KeyFrameAnimation> {
     let a = c.CreateVector2KeyFrameAnimation()?;
     a.InsertKeyFrame(0.0, v)?;
@@ -251,6 +253,11 @@ impl IslandVisual {
         self.shoulders.set_size(hang.unwrap_or(Edge::Top), sh)?;
         let c = &self.dev_compositor;
         if !animate {
+            self.island.SetSize(size)?;
+            self.island.SetOffset(off3)?;
+            self.geometry.SetSize(geo_size)?;
+            self.geometry.SetOffset(geo_off)?;
+            self.geometry.SetCornerRadius(r)?;
             self.island.StartAnimation(&HSTRING::from("Size"), &at_once2(c, size)?)?;
             self.island.StartAnimation(&HSTRING::from("Offset"), &at_once3(c, off3)?)?;
             self.geometry.StartAnimation(&HSTRING::from("Size"), &at_once2(c, geo_size)?)?;
@@ -296,6 +303,8 @@ impl IslandVisual {
             self.hl.StartAnimation(&HSTRING::from("Offset"), &spring3(c, off)?)?;
             self.hl.StartAnimation(&HSTRING::from("Size"), &spring2(c, size)?)?;
         } else {
+            self.hl.SetOffset(off)?;
+            self.hl.SetSize(size)?;
             self.hl.StartAnimation(&HSTRING::from("Offset"), &at_once3(c, off)?)?;
             self.hl.StartAnimation(&HSTRING::from("Size"), &at_once2(c, size)?)?;
             self.hl.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 1.0, HIGHLIGHT_FADE_MS)?)?;
@@ -556,6 +565,34 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "(speed, wanted, seen): {wrong:?}");
+    }
+
+    /// Put somewhere, then sprung on from there at once (the island opening
+    /// from its slim line): it never starts from anywhere else.
+    #[test]
+    #[ignore = "shows a window and reads its pixels"]
+    fn live_a_spring_starts_where_the_shape_was_put() {
+        let (stage, mut v) = Stage::new();
+        v.set_theme(&solid(RED)).unwrap();
+        let mut wrong = Vec::new();
+        for settled in [true, false] {
+            v.set_shape(Vector2 { x: 60.0, y: 20.0 }, Vector2 { x: 300.0, y: 30.0 }, 0.0, None, 0.0, false).unwrap();
+            wait(if settled { 300 } else { 0 });
+            v.set_shape(Vector2 { x: 80.0, y: 10.0 }, Vector2 { x: 200.0, y: 40.0 }, 0.0, None, 0.0, false).unwrap();
+            v.set_shape(Vector2 { x: 200.0, y: 50.0 }, Vector2 { x: 100.0, y: 5.0 }, 0.0, None, 0.0, true).unwrap();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(400) {
+                // It goes from 200 to 100, overshooting a little. Until the next
+                // frame (60 Hz) the screen may still show what was there.
+                let before = settled && start.elapsed() < Duration::from_millis(17);
+                if let Some(seen) = red(stage.at).filter(|s| (s.0 < 85 || s.0 > 201) && !(before && s.0 == 300)) {
+                    wrong.push((settled, start.elapsed().as_millis(), seen));
+                }
+                wait(4);
+            }
+            wait(600);
+        }
+        assert!(wrong.is_empty(), "(settled, ms, seen): {wrong:?}");
     }
 
     #[test]
