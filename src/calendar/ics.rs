@@ -10,6 +10,10 @@ use rrule::{RRule, RRuleSet, Tz, Unvalidated};
 
 /// The most times one repeating event is laid out.
 const MOST_TIMES: u16 = 1000;
+/// The most events read from one file, and kept from it.
+const MOST_EVENTS: usize = 20_000;
+/// The longest a title is kept.
+const TITLE_MOST: usize = 200;
 const DAY_MIN: i64 = 24 * 60;
 /// The title of an event that has none (a "busy" block).
 const NAMELESS: &str = "Busy";
@@ -42,6 +46,7 @@ pub fn read(text: &str, from: i64, to: i64, local: &dyn Fn(DateTime<Utc>) -> Nai
         .filter(|r| !r.cancelled)
         .flat_map(|r| r.times(from, to, local).into_iter().filter(|e| r.recurrence_id.is_some() || !moved.contains(&(r.uid.clone(), e.start))))
         .filter(|e| e.start < to && e.end.max(e.start + 1) > from)
+        .take(MOST_EVENTS)
         .collect();
     out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
     Some(out)
@@ -201,7 +206,12 @@ fn raw_events(lines: &[String]) -> Vec<Raw> {
         let upper = line.to_ascii_uppercase();
         match (upper.as_str(), &mut props) {
             ("BEGIN:VEVENT", _) => (props, inner) = (Some(Vec::new()), 0),
-            ("END:VEVENT", Some(_)) => out.extend(props.take().and_then(Raw::of)),
+            ("END:VEVENT", Some(_)) => {
+                out.extend(props.take().and_then(Raw::of));
+                if out.len() >= MOST_EVENTS {
+                    break;
+                }
+            }
             (l, Some(_)) if l.starts_with("BEGIN:") => inner += 1,
             (l, Some(_)) if l.starts_with("END:") => inner -= 1,
             (_, Some(list)) if inner == 0 => list.extend(Prop::of(line)),
@@ -217,7 +227,7 @@ impl Raw {
         let first = |name: &str| find(name).and_then(|p| p.times().into_iter().next());
         Some(Raw {
             uid: find("UID").map(|p| p.value.clone()).unwrap_or_default(),
-            title: find("SUMMARY").map(|p| unescape(&p.value)).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| NAMELESS.into()),
+            title: find("SUMMARY").map(|p| unescape(&p.value).chars().take(TITLE_MOST).collect::<String>()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| NAMELESS.into()),
             start: first("DTSTART")?,
             end: first("DTEND"),
             duration: find("DURATION").and_then(|p| duration(&p.value)),
@@ -434,6 +444,19 @@ mod tests {
     fn a_duration_gives_the_end_and_a_nameless_event_has_a_title() {
         let e = all(&cal("BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261210T090000Z\r\nDURATION:PT1H30M\r\nEND:VEVENT\r\n"));
         assert_eq!((e[0].end - e[0].start, e[0].title.as_str()), (90, "Busy"));
+    }
+
+    #[test]
+    fn a_huge_calendar_is_cut_short_and_long_titles_too() {
+        let many: String = (0..MOST_EVENTS + 50)
+            .map(|i| format!("BEGIN:VEVENT\r\nUID:{i}\r\nSUMMARY:x\r\nDTSTART:20261210T{:02}{:02}00Z\r\nEND:VEVENT\r\n", (i / 60) % 24, i % 60))
+            .collect();
+        assert_eq!(all(&cal(&many)).len(), MOST_EVENTS);
+        // Thousands of daily repeats are cut short too.
+        let daily: String = (0..30).map(|i| format!("BEGIN:VEVENT\r\nUID:{i}\r\nSUMMARY:x\r\nDTSTART:20260101T0900{:02}Z\r\nRRULE:FREQ=MINUTELY\r\nEND:VEVENT\r\n", i)).collect();
+        assert!(all(&cal(&daily)).len() <= MOST_EVENTS);
+        let long = all(&cal(&format!("BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:{}\r\nDTSTART:20261210T090000Z\r\nEND:VEVENT\r\n", "y".repeat(5000))));
+        assert_eq!(long[0].title.chars().count(), TITLE_MOST);
     }
 
     #[test]

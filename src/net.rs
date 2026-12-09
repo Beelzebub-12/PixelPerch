@@ -46,10 +46,20 @@ impl Net {
     }
 
     pub fn bytes(&self, url: &str) -> Result<Option<Vec<u8>>> {
+        self.bytes_up_to(url, MAX_BYTES)
+    }
+
+    /// The answer's bytes, when there are at most `most` of them.
+    pub fn bytes_up_to(&self, url: &str, most: u32) -> Result<Option<Vec<u8>>> {
         let Some(resp) = self.get(url)? else { return Ok(None) };
+        // Refused before reading, when the server says how long it is.
+        let said = resp.Content()?.Headers()?.ContentLength().ok().and_then(|n| n.Value().ok());
+        if said.is_some_and(|n| n > u64::from(most)) {
+            return Ok(None);
+        }
         let buf = resp.Content()?.ReadAsBufferAsync()?.join()?;
         let len = buf.Length()?;
-        if len > MAX_BYTES {
+        if len > most {
             return Ok(None);
         }
         let mut out = vec![0u8; len as usize];

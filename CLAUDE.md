@@ -87,6 +87,10 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
 
 `src/taskbar/`. A thread-local `Host` on the UI thread owns a `Bar` per screen.
 
+- **Speed** (`[taskbar] speed`): `IslandVisual::set_pace` scales its springs
+  and fades; the bars get it from the config, popups from the thread-local
+  `taskbar::pace()`, the zoom from `Lens::step(pace)`.
+
 - **Hiding Windows' taskbar** (`explorer.rs`): it is set to auto-hide and its
   windows are hidden. What it was before goes into `data\taskbar-hidden.txt`
   *first*, so every way out can restore it: quitting, the next start, and the
@@ -287,8 +291,12 @@ When trying things in the running app on somebody's PC:
 
 - Setting a composition property plainly is ignored while a spring still runs on
   it (nearly a second), even after `StopAnimation`. Put things in place with
-  `at_once2`/`at_once3` (`render/island.rs`). The ignored `live_highlight_*` and
-  `live_shape_*` tests there show a small window and read its pixels.
+  `at_once2`/`at_once3` (`render/island.rs`), and set the plain value too: a
+  spring started right after starts from the plain value, not the key frame.
+  The ignored `live_highlight_*` and `live_shape_*` tests there show a small
+  window and read its pixels.
+- Bash heredocs here drop a backslash before `,`, `;` and `u` in some scripts:
+  write code with backslashes through the editor, not `cat <<EOF` or `python -c`.
 - A popup pushed while the island is open, hidden or paused is dropped. One that
   must be seen says so in `PopupKind::can_wait` and is shown afterwards.
 - A character outside the basic plane (an emoji) comes as two `WM_CHAR`s;
@@ -318,6 +326,14 @@ When trying things in the running app on somebody's PC:
   first Wi-Fi list wait until the user answered its question about location. So
   lists are read on threads of their own, a switch is waited for (`until`), and
   the panel skips states from before its last click (`is_old`).
+
+## Calendars by link
+
+`calendar/ics.rs` reads iCalendar files (repeats by the `rrule` crate; zones by
+chrono-tz, Outlook's Windows names through Windows' ICU); `calendar/feeds.rs`
+keeps the links sealed with DPAPI in `data\calendars.json`, fetches every 30
+minutes on its own thread and holds the events in memory only. The secret link
+is never logged or shown. Settings' page is `settings/calendars.rs`.
 
 ## Where it stands
 

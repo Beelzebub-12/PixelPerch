@@ -32,6 +32,8 @@ const DAYS_BACK: i64 = 62;
 const DAYS_ON: i64 = 400;
 const MOST_FEEDS: usize = 8;
 const LONGEST_LINK: usize = 2048;
+/// A larger calendar file is refused.
+const MOST_BYTES: u32 = 10 * 1024 * 1024;
 /// One colour per calendar, in turn.
 const COLOURS: [Rgba; 6] = [
     Rgba(0x4C, 0x9A, 0xFF, 0xFF),
@@ -193,7 +195,7 @@ fn local(t: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDateTime {
 /// The calendar behind `link`: `Err` with why not.
 fn fetch(link: &str) -> Result<(Option<String>, Vec<Event>), Check> {
     let net = Net::new().map_err(|_| Check::NoAnswer)?;
-    let bytes = net.bytes(link).map_err(|_| Check::NoAnswer)?.ok_or(Check::NoAnswer)?;
+    let bytes = net.bytes_up_to(link, MOST_BYTES).map_err(|_| Check::NoAnswer)?.ok_or(Check::NoAnswer)?;
     let text = String::from_utf8_lossy(&bytes);
     let (from, to) = window();
     let events = ics::read(&text, from, to, &local).ok_or(Check::NotCalendar)?;
