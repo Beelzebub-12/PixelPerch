@@ -36,6 +36,8 @@ pub enum Control {
     DataFolder,
     /// The version, whether there is a newer one, and a button.
     Updates,
+    /// Calendars followed by their link, and how to add one.
+    Calendars,
 }
 
 pub struct Row {
@@ -327,6 +329,14 @@ pub fn pages() -> Vec<Page> {
                     toggle("music", "lyrics", |c| c.music.lyrics),
                 ),
                 row("Island in the music's colour", "While something plays", toggle("music", "tint", |c| c.music.tint)),
+            ],
+        },
+        Page {
+            title: "Calendar",
+            glyph: '\u{E787}',
+            rows: vec![
+                row("Your calendars", "Google Calendar, Outlook or Todoist, by their secret link", Control::Calendars),
+                row("A note before events", "On the island, 10 minutes before each one starts", toggle("calendar", "notes", |c| c.calendar.notes)),
             ],
         },
         Page {

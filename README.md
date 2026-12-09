@@ -132,6 +132,16 @@ Days with a reminder have a dot. If the island is hidden at that time, for
 example behind a game, you hear the sound and see the reminder afterwards. If
 the PC was off, you see it at the next start.
 
+### Your calendars
+
+The Calendar tab can show the events of Google Calendar, Outlook or Todoist
+too, each calendar with a colour of its own. In **Settings, Calendar**, pick
+where your calendar is, follow the three steps to copy its secret link, and
+press **Paste link**: PixelPerch checks it at once and says how many events it
+found. There is no sign-in, and PixelPerch only reads the calendar, every half
+hour. Ten minutes before an event, the island says so; that can be switched
+off on the same page.
+
 ### The file shelf
 
 Hold the files over the pill until it opens, and drop them on "Keep on the
@@ -222,6 +232,7 @@ files is sent.
 | Open-Meteo | in the Widgets tab, once you typed a place | that place |
 | Wallhaven, Picsum, Bing | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
+| Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted its link in Settings, Calendar | a request for that calendar, by its link |
 | Google | only when you pick "Search the web for …" | the words you typed |
 
 As with any website, these services see your internet address. The whole
@@ -242,6 +253,7 @@ the Store has a folder of its own, which **Settings, Data & about** opens.
 | The last things opened from Search | `search.json` |
 | Notes | `notes.json` |
 | Reminders, until a week after their time | `reminders.json` |
+| The links of the calendars you follow, always encrypted (their events are not kept) | `calendars.json` |
 | Where the files on the shelf are, not the files themselves | `shelf.json` |
 | How long each app was in front and in the background, for at most 14 days | `screentime.json` |
 

@@ -251,6 +251,7 @@ impl App {
         });
         let tray = Tray::add(hwnd);
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        crate::calendar::feeds::set_notes(cfg.calendar.notes);
         let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
         config::watch::spawn(config::data_dir(), tx.clone());
         let mut app = App {
@@ -1029,6 +1030,8 @@ impl App {
             | AppEvent::Weather { .. }
             | AppEvent::TimerEnded(_)
             | AppEvent::ReminderDue
+            | AppEvent::CalendarsChanged
+            | AppEvent::EventSoon { .. }
             | AppEvent::Wallpaper(_)
             | AppEvent::DailyWallpaper
             | AppEvent::Search(_)
@@ -1110,6 +1113,7 @@ impl App {
 
     fn apply_config(&mut self) {
         self.set_island_theme();
+        crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
         let cfg = &self.cfg.current;
         taskbar::sync(cfg, &self.dev, &self.tx);
         let new_order = panel_ids(cfg);

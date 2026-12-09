@@ -1,6 +1,6 @@
 # Privacy
 
-Last changed: 8 December 2026. This is for PixelPerch from the Microsoft Store
+Last changed: 9 December 2026. This is for PixelPerch from the Microsoft Store
 and from GitHub.
 
 **In short:** PixelPerch has no account, no advertising and no tracking. Its
@@ -17,6 +17,7 @@ PC.
 | Wi-Fi networks nearby, when you open their list | to show and join them. Windows counts this as your location and asks you first | not saved |
 | What plays on your PC | the music tab | not saved |
 | Notes and reminders you write | to show them and remind you | until you delete them; reminders until a week after their time |
+| The link of each calendar you follow | to show its events | until you remove it, always encrypted for your Windows account; the events are not saved |
 | Files you put on the shelf | to drag them out again | only where they are, not the files |
 | Screenshots you take, wallpapers you pick | to show and use them | until you delete them |
 | The last things you opened from Search | to offer them again | the last 10 |
@@ -37,6 +38,7 @@ can leave them out. Pictures and settings are ordinary files in both.
 | [Open-Meteo](https://open-meteo.com) | in the Widgets tab, once you typed a place | that place |
 | [Wallhaven](https://wallhaven.cc), [Picsum](https://picsum.photos), [Bing](https://www.bing.com) | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | [LRCLIB](https://lrclib.net) | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
+| Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted a calendar's link in Settings | a request for that calendar, by its link |
 | Google | only when you pick "Search the web for …", in your browser | the words you typed |
 | GitHub | only the copy from GitHub: every ten minutes, with "Look for updates" on | a request for the newest version |
 

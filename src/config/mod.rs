@@ -287,6 +287,19 @@ pub struct MusicCfg {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct CalendarCfg {
+    /// A note on the island shortly before a followed calendar's events.
+    pub notes: bool,
+}
+
+impl Default for CalendarCfg {
+    fn default() -> Self {
+        Self { notes: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ClipboardCfg {
     pub enabled: bool,
     pub max_items: usize,
@@ -594,6 +607,7 @@ pub struct Config {
     pub panels_version: u32,
     pub popups: PopupsCfg,
     pub music: MusicCfg,
+    pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
     pub notifications: NotificationsCfg,
     pub taskmgr: TaskMgrCfg,
@@ -616,6 +630,7 @@ impl Default for Config {
             panels_version: 0,
             popups: PopupsCfg::default(),
             music: MusicCfg::default(),
+            calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
             notifications: NotificationsCfg::default(),
             taskmgr: TaskMgrCfg::default(),

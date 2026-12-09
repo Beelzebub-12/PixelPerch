@@ -58,6 +58,10 @@ pub enum AppEvent {
     TimerEnded(u64),
     /// A reminder's time has come.
     ReminderDue,
+    /// The followed calendars were fetched again.
+    CalendarsChanged,
+    /// A calendar event starts soon (local minutes).
+    EventSoon { what: String, at: i64 },
     Wallpaper(crate::wallpaper::News),
     /// The colours taken from the desktop's picture are others now.
     WallpaperColours,

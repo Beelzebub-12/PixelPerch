@@ -20,7 +20,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
+    CS_HREDRAW, CS_VREDRAW, KillTimer, SetTimer, WM_TIMER, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
     GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW, MINMAXINFO,
     SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL,
     SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ACTIVATE,
@@ -29,7 +29,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
+use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
+use crate::calendar::feeds::{self, Check};
 use super::model::{Control, Page, Row, pages, slider_toml, slider_value, toggle_panel};
 use crate::config::{self, Config, Rgba, Theme};
 use crate::layout::RectF;
@@ -73,7 +75,12 @@ enum Hit {
     Project,
     CheckUpdate,
     InstallUpdate,
+    Cal(CalHit),
 }
+
+/// Looks again while a calendar link is being checked.
+const TIMER_CHECK: usize = 1;
+const CHECK_MS: u32 = 250;
 
 struct Win {
     hwnd: HWND,
@@ -89,6 +96,8 @@ struct Win {
     scroll: f32,
     /// Slider being dragged: (row index, track, value shown).
     drag: Option<(usize, RectF, f32)>,
+    /// Whose steps "Your calendars" shows.
+    provider: usize,
     scale: f32,
     size: (f32, f32),
 }
@@ -248,6 +257,7 @@ impl Win {
             hits: Vec::new(),
             scroll: 0.0,
             drag: None,
+            provider: 0,
             scale,
             size: (0.0, 0.0),
         })
@@ -276,6 +286,14 @@ impl Win {
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
                 self.scroll -= delta / 120.0 * WHEEL_STEP;
+                self.redraw();
+            }
+            WM_TIMER if wparam.0 == TIMER_CHECK => {
+                if feeds::check() != Check::Checking {
+                    unsafe {
+                        let _ = KillTimer(Some(self.hwnd), TIMER_CHECK);
+                    }
+                }
                 self.redraw();
             }
             WM_CLOSE => unsafe {
@@ -476,6 +494,11 @@ impl Win {
             Control::Muted => self.draw_muted(p, r, hits),
             Control::DataFolder => draw_data(p, r, hits),
             Control::Updates => draw_updates(p, r, &crate::update::status(), hits),
+            Control::Calendars => {
+                let mut cal = Vec::new();
+                calendars::draw(p, r, self.provider, &mut cal, &mut button);
+                hits.extend(cal.into_iter().map(|(r, h)| (r, Hit::Cal(h))));
+            }
         }
     }
 
@@ -556,8 +579,25 @@ impl Win {
                 self.on_drag(x);
                 return;
             }
+            Hit::Cal(h) => self.on_calendar(h),
         }
         self.redraw();
+    }
+
+    fn on_calendar(&mut self, h: CalHit) {
+        match h {
+            CalHit::Provider(i) => self.provider = i,
+            CalHit::Open(i) => shell_open(PROVIDERS[i.min(PROVIDERS.len() - 1)].page),
+            CalHit::Paste => {
+                // Only on a press: the clipboard is read once and not kept.
+                let text = crate::clipboard::watch::read_text(self.hwnd).unwrap_or_default();
+                feeds::add(&text);
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_CHECK, CHECK_MS, None);
+                }
+            }
+            CalHit::Remove(i) => feeds::remove(i),
+        }
     }
 
     fn slider_of(&self, i: usize) -> Option<(&'static str, &'static str, f32, f32, f32)> {
@@ -618,6 +658,7 @@ fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
         Control::Muted => 98.0,
         Control::DataFolder => 150.0,
         Control::Updates => 112.0,
+        Control::Calendars => calendars::height(feeds::feeds().len()),
         _ if r.desc.is_empty() => TOP_ROW_H,
         _ => 64.0,
     }
@@ -662,13 +703,19 @@ fn draw_data(p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
 
 fn draw_buttons<const N: usize>(p: &mut Painter, mut x: f32, y: f32, all: [(&str, Hit); N], hits: &mut Vec<(RectF, Hit)>) {
     for (label, hit) in all {
-        let b = RectF { x, y, w: 26.0 + label.len() as f32 * 6.9, h: 30.0 };
-        p.round_rect(b, 15.0, faint(0x1C));
-        let st = TextStyle { size: 12.0, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
-        p.text(label, b, &st);
+        let b = button(p, x, y, label);
         hits.push((b, hit));
         x += b.w + 10.0;
     }
+}
+
+/// A pill button at (`x`, `y`); returns where it is.
+fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
+    let b = RectF { x, y, w: 26.0 + label.len() as f32 * 6.9, h: 30.0 };
+    p.round_rect(b, 15.0, faint(0x1C));
+    let st = TextStyle { size: 12.0, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
+    p.text(label, b, &st);
+    b
 }
 
 /// Where things stand, and what the button is for.

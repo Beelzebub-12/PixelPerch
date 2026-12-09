@@ -6,6 +6,8 @@ use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use super::dates::{Day, Month, distance, week_start};
+use super::feeds;
+use super::ics::Event;
 use super::remind::{self, Reminder, Reminders, when_text};
 use super::words::{self, DAY_MIN, Why};
 use crate::config::{Rgba, data_dir};
@@ -96,6 +98,7 @@ impl CalendarPanel {
 
     /// They are waited for from the start, whether the tab is opened or not.
     pub fn new(tx: &EventSender) -> Self {
+        feeds::start(tx.clone());
         CalendarPanel { reminders: Reminders::load(data_dir().join("reminders.json"), Some(tx.clone())), ..Self::bare() }
     }
 
@@ -127,8 +130,9 @@ impl CalendarPanel {
     fn go_to(&mut self, d: Day) {
         self.picked = d;
         self.month = Month::of(d);
-        // Those still to come are what matters.
-        self.first = self.reminders.on(d).iter().position(|r| !r.said).unwrap_or(0);
+        // Those still to come are what matters (events come first).
+        let events = feeds::on(d).len();
+        self.first = if events > 0 { 0 } else { self.reminders.on(d).iter().position(|r| !r.said).unwrap_or(0) };
     }
 
     fn draw_day(&self, p: &mut Painter, r: RectF, today: Day) {
@@ -147,30 +151,39 @@ impl CalendarPanel {
     fn draw_reminders(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let of_day = self.reminders.on(self.picked);
-        if of_day.is_empty() {
+        let events = feeds::on(self.picked);
+        if of_day.is_empty() && events.is_empty() {
             let st = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
             let next = self.reminders.next().next().map(|n| (when_text(n.at, remind::now()), n.what.clone()));
-            p.text("No reminders on this day", RectF { h: 20.0, ..r }, &st);
+            p.text("Nothing on this day", RectF { h: 20.0, ..r }, &st);
             if let Some((when, what)) = next {
                 p.text(&format!("Next: {when}"), RectF { y: r.y + 28.0, h: 17.0, ..r }, &TextStyle { weight: 600, ..st });
                 p.text(&what, RectF { y: r.y + 45.0, h: 18.0, ..r }, &TextStyle { color: theme.text, ..st });
             }
             return;
         }
-        let rows: Vec<Row> = of_day.iter().map(|one| Row::of(p, one, r.w)).collect();
-        let heights: Vec<f32> = rows.iter().map(|w| w.h).collect();
+        let mut items: Vec<Item> = events.into_iter().map(|(c, e)| Item::Event(c, e)).chain(of_day.iter().map(|one| Item::Mine(one))).collect();
+        items.sort_by_key(Item::order);
+        let rows: Vec<Option<Row>> = items.iter().map(|i| if let Item::Mine(one) = i { Some(Row::of(p, one, r.w)) } else { None }).collect();
+        let heights: Vec<f32> = rows.iter().map(|w| w.as_ref().map_or(ROW_H, |w| w.h)).collect();
         let (first, shown) = fitting(&heights, self.first, r.h, MORE_H);
         self.first = first;
         let mut y = r.y;
-        for (one, row) in of_day.iter().zip(&rows).skip(first).take(shown) {
-            let at = RectF { y, h: row.h, ..r };
-            row.draw(p, at, one);
-            let x = RectF { x: r.x + r.w - 22.0, w: 22.0, h: ROW_H, ..at };
-            p.icon(GLYPH_REMOVE, x, 9.0, theme.subtext);
-            hits.push(HitRegion { rect: x, action: Action::Cal(CalAction::Remove(one.at, one.what.clone())), drag: false });
-            y += row.h;
+        for ((item, row), h) in items.iter().zip(&rows).zip(&heights).skip(first).take(shown) {
+            let at = RectF { y, h: *h, ..r };
+            match (item, row) {
+                (Item::Mine(one), Some(row)) => {
+                    row.draw(p, at, one);
+                    let x = RectF { x: r.x + r.w - 22.0, w: 22.0, h: ROW_H, ..at };
+                    p.icon(GLYPH_REMOVE, x, 9.0, theme.subtext);
+                    hits.push(HitRegion { rect: x, action: Action::Cal(CalAction::Remove(one.at, one.what.clone())), drag: false });
+                }
+                (Item::Event(colour, e), _) => draw_event(p, at, *colour, e, self.picked),
+                (Item::Mine(_), None) => {}
+            }
+            y += h;
         }
-        let hidden = of_day.len() - shown;
+        let hidden = items.len() - shown;
         if hidden > 0 {
             let st = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
             p.text(&format!("{hidden} more, scroll here"), RectF { x: r.x + 20.0, y, w: r.w - 20.0, h: MORE_H }, &st);
@@ -238,14 +251,61 @@ impl CalendarPanel {
                 if ours { theme.text } else { dim }
             };
             let weight = if *d == today || *d == self.picked { 700 } else { 400 };
-            if self.reminders.on(*d).iter().any(|r| !r.said) {
-                let dot = if *d == today { on_accent(theme.accent) } else { theme.accent };
-                p.circle(cell.x + cw / 2.0, mark.y + MARK - 3.5, 1.8, dot);
+            let mine = self.reminders.on(*d).iter().any(|r| !r.said).then_some(theme.accent);
+            let dots: Vec<Rgba> = mine.into_iter().chain(feeds::colours_on(*d)).take(MOST_DOTS).collect();
+            let dots: Vec<Rgba> = if *d == today { dots.iter().map(|_| on_accent(theme.accent)).collect() } else { dots };
+            for (k, c) in dots.iter().enumerate() {
+                let x = cell.x + cw / 2.0 + (k as f32 - (dots.len() as f32 - 1.0) / 2.0) * DOT_GAP;
+                p.circle(x, mark.y + MARK - 3.5, 1.8, *c);
             }
             p.text(&d.day.to_string(), cell, &TextStyle { size: 12.0, weight, color, align: Align::Center, ..TextStyle::default() });
             hits.push(HitRegion { rect: cell, action: Action::Cal(CalAction::Pick(*d)), drag: false });
         }
     }
+}
+
+/// The most dots under a day: a reminder's, then one per calendar.
+const MOST_DOTS: usize = 3;
+const DOT_GAP: f32 = 4.5;
+
+/// One line of the day's list.
+enum Item<'a> {
+    /// An event of a followed calendar, in its colour.
+    Event(Rgba, Event),
+    Mine(&'a Reminder),
+}
+
+impl Item<'_> {
+    /// All-day events first, then everything by time.
+    fn order(&self) -> (bool, i64) {
+        match self {
+            Item::Event(_, e) => (!e.all_day, e.start),
+            Item::Mine(r) => (true, r.at),
+        }
+    }
+}
+
+/// When an event is, as the day's list says it.
+fn event_time(e: &Event, day: Day) -> String {
+    let midnight = day.number() * DAY_MIN;
+    match () {
+        _ if e.all_day => "All day".into(),
+        _ if e.start < midnight => format!("Until {}", time_of((e.end - midnight).clamp(0, DAY_MIN - 1) as u16)),
+        _ => time_of((e.start - midnight) as u16),
+    }
+}
+
+/// An event: its calendar's colour, when, and what.
+fn draw_event(p: &mut Painter, r: RectF, colour: Rgba, e: &Event, day: Day) {
+    let theme = p.theme.clone();
+    let line = RectF { h: ROW_H, ..r };
+    p.round_rect(RectF { x: r.x + 5.0, y: line.y + 6.0, w: 3.0, h: ROW_H - 12.0 }, 1.5, colour);
+    let when = event_time(e, day);
+    let bold = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+    let tw = p.text_width(&when, &bold).ceil() + 1.0;
+    p.text(&when, RectF { x: r.x + 20.0, w: tw, ..line }, &bold);
+    let x = r.x + 20.0 + tw + 7.0;
+    p.text(&e.title, RectF { x, w: r.x + r.w - x, ..line }, &TextStyle { weight: 400, ellipsis: true, ..bold });
 }
 
 /// Which of the rows show from `first` on in `room`, as (first, how many).
@@ -368,7 +428,15 @@ impl Panel for CalendarPanel {
     }
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
-        matches!(e, AppEvent::ReminderDue) && self.say_due(remind::now())
+        match e {
+            AppEvent::ReminderDue => self.say_due(remind::now()),
+            AppEvent::CalendarsChanged => true,
+            AppEvent::EventSoon { what, at } => {
+                self.popups.push(PopupKind::Reminder { what: what.clone(), when: when_text(*at, remind::now()) });
+                true
+            }
+            _ => false,
+        }
     }
 
     fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
@@ -421,6 +489,16 @@ impl Panel for CalendarPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_event_says_when_it_is_on_the_day_shown() {
+        let d = Day { year: 2026, month: 12, day: 10 };
+        let midnight = d.number() * DAY_MIN;
+        let ev = |start: i64, end: i64, all_day| Event { title: String::new(), start, end, all_day };
+        assert_eq!(event_time(&ev(midnight, midnight + DAY_MIN, true), d), "All day");
+        assert_eq!(event_time(&ev(midnight + 570, midnight + 600, false), d), time_of(570));
+        assert_eq!(event_time(&ev(midnight - 60, midnight + 90, false), d), format!("Until {}", time_of(90)));
+    }
 
     #[test]
     fn the_wheel_moves_whole_months_and_collects_small_steps() {
@@ -490,6 +568,26 @@ mod tests {
             c.field = Field::typed("ask about the broken window in the kitchen tomorrow at 18:30");
         }
         crate::ui::painter::shot::tab(PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
+    }
+
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn look_calendar_with_events() {
+        let mut c = CalendarPanel::bare();
+        let today = Day::today().number() * DAY_MIN;
+        c.reminders.add("Call Mum", today + 18 * 60);
+        let ev = |title: &str, start: i64, len: i64, all_day| Event { title: title.into(), start, end: start + len, all_day };
+        feeds::pretend(
+            &["Work", "Todoist"],
+            vec![
+                (0, ev("Stand-up", today + 9 * 60 + 30, 15, false)),
+                (0, ev("Design review with the whole team", today + 14 * 60, 60, false)),
+                (1, ev("Pay rent", today, DAY_MIN, true)),
+                (0, ev("Sync", today + 3 * DAY_MIN + 600, 30, false)),
+                (1, ev("Groceries", today + 3 * DAY_MIN, DAY_MIN, true)),
+            ],
+        );
+        crate::ui::painter::shot::tab_as("tab-calendar-events", PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
     }
 
     /// A reminder being typed, letter by letter, and then set.
