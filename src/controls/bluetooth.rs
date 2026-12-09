@@ -1,20 +1,26 @@
 //! The Bluetooth device list shown inside the island: paired devices, which
 //! are connected, and connect/disconnect for headphones and speakers.
 //!
+//! The list comes from Windows' own record of paired devices (the classic
+//! Bluetooth calls): its device search can take half a minute after
+//! Bluetooth is turned on, and was often late to say a device connected.
+//!
 //! Windows has no public "connect this paired device" call. For audio
 //! devices the Bluetooth audio driver takes a one-shot reconnect or
 //! disconnect request on its kernel-streaming filter, which is what this
 //! uses; other devices (mice, keyboards) connect by themselves when used.
 
 use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationKind};
-use windows::Foundation::IReference;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CR_SUCCESS,
 };
-use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
+use windows::Win32::Devices::Bluetooth::{
+    BLUETOOTH_DEVICE_INFO, BLUETOOTH_DEVICE_SEARCH_PARAMS, BluetoothFindDeviceClose, BluetoothFindFirstDevice, BluetoothFindNextDevice,
+};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
 use windows::Win32::System::IO::DeviceIoControl;
-use windows::core::{GUID, HSTRING, Interface, PCWSTR};
+use windows::core::{GUID, HSTRING, PCWSTR};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BtDevice {
@@ -34,9 +40,6 @@ pub fn address_in_path(address: &str, path: &str) -> bool {
     hex.len() == 12 && (path.contains("bthenum") || path.contains("bthhfenum")) && path.contains(&hex)
 }
 
-const CLASSIC_PROTOCOL: &str = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}";
-const IS_CONNECTED: &str = "System.Devices.Aep.IsConnected";
-const ADDRESS: &str = "System.Devices.Aep.DeviceAddress";
 const KSCATEGORY_AUDIO: GUID = GUID::from_u128(0x6994ad04_93ef_11d0_a3cc_00a0c9223196);
 const KSPROPSETID_BT_AUDIO: GUID = GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d);
 const ONESHOT_RECONNECT: u32 = 0;
@@ -49,17 +52,6 @@ struct KsProperty {
     set: GUID,
     id: u32,
     flags: u32,
-}
-
-fn lookup_bool(d: &DeviceInformation, key: &str) -> Option<bool> {
-    let v = d.Properties().ok()?.Lookup(&HSTRING::from(key)).ok()?;
-    v.cast::<IReference<bool>>().ok()?.Value().ok()
-}
-
-fn lookup_string(d: &DeviceInformation, key: &str) -> Option<String> {
-    let v = d.Properties().ok()?.Lookup(&HSTRING::from(key)).ok()?;
-    let pv: windows::Foundation::IPropertyValue = v.cast().ok()?;
-    pv.GetString().ok().map(|s| s.to_string_lossy())
 }
 
 /// Kernel-streaming audio filter paths (headphones and speakers among them).
@@ -88,23 +80,58 @@ pub fn aep_find(aqs: &str, props: &[&str]) -> Vec<DeviceInformation> {
         .unwrap_or_default()
 }
 
+/// "a1:b2:c3:d4:e5:f6" for a device address as Windows keeps it.
+fn address_text(raw: u64) -> String {
+    (0..6).rev().map(|i| format!("{:02x}", (raw >> (8 * i)) & 0xFF)).collect::<Vec<_>>().join(":")
+}
+
+fn name_text(raw: &[u16]) -> String {
+    let end = raw.iter().position(|c| *c == 0).unwrap_or(raw.len());
+    String::from_utf16_lossy(&raw[..end])
+}
+
+/// (address, name, connected) of each paired device, from Windows' record:
+/// no search, so it answers at once.
+fn paired() -> Vec<(String, String, bool)> {
+    let params = BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
+        fReturnAuthenticated: true.into(),
+        fReturnRemembered: true.into(),
+        fReturnUnknown: false.into(),
+        fReturnConnected: true.into(),
+        fIssueInquiry: false.into(),
+        cTimeoutMultiplier: 0,
+        hRadio: HANDLE::default(),
+    };
+    let fresh = || BLUETOOTH_DEVICE_INFO { dwSize: size_of::<BLUETOOTH_DEVICE_INFO>() as u32, ..Default::default() };
+    let mut info = fresh();
+    let mut out: Vec<(String, String, bool)> = Vec::new();
+    unsafe {
+        // None paired, or no Bluetooth at all.
+        let Ok(find) = BluetoothFindFirstDevice(&params, &mut info) else { return out };
+        loop {
+            if info.fRemembered.as_bool() || info.fAuthenticated.as_bool() {
+                let address = address_text(info.Address.Anonymous.ullLong);
+                if !out.iter().any(|d| d.0 == address) {
+                    out.push((address, name_text(&info.szName), info.fConnected.as_bool()));
+                }
+            }
+            info = fresh();
+            if BluetoothFindNextDevice(find, &mut info).is_err() {
+                break;
+            }
+        }
+        let _ = BluetoothFindDeviceClose(find);
+    }
+    out
+}
+
 /// Paired classic Bluetooth devices, connected first.
 pub fn devices() -> Vec<BtDevice> {
-    let aqs = format!("System.Devices.Aep.ProtocolId:=\"{CLASSIC_PROTOCOL}\" AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True");
-    let found = aep_find(&aqs, &[IS_CONNECTED, ADDRESS]);
     let filters = audio_filters();
-    let mut list: Vec<BtDevice> = found
+    let mut list: Vec<BtDevice> = paired()
         .into_iter()
-        .filter_map(|d| {
-            let address = lookup_string(&d, ADDRESS)?;
-            let name = d.Name().ok()?.to_string_lossy();
-            Some(BtDevice {
-                audio: filters.iter().any(|f| address_in_path(&address, f)),
-                connected: lookup_bool(&d, IS_CONNECTED).unwrap_or(false),
-                address,
-                name,
-            })
-        })
+        .map(|(address, name, connected)| BtDevice { audio: filters.iter().any(|f| address_in_path(&address, f)), connected, address, name })
         .collect();
     list.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     list
@@ -142,6 +169,25 @@ mod tests {
         assert!(!address_in_path("a1:b2:c3:d4:e5:f6", usb));
     }
 
+    #[test]
+    fn a_device_address_reads_as_text_that_finds_its_filters() {
+        let a = address_text(0xA1B2_C3D4_E5F6);
+        assert_eq!(a, "a1:b2:c3:d4:e5:f6");
+        let path = r"\\?\BTHENUM#{0000110b-0000-1000-8000-00805f9b34fb}_LOCALMFG&0002#7&2a1b&0&A1B2C3D4E5F6_C00000000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\whsbtsnk";
+        assert!(address_in_path(&a, path));
+        assert_eq!(address_text(0x0000_0000_0A0B), "00:00:00:00:0a:0b");
+    }
+
+    #[test]
+    fn a_name_ends_at_its_first_nul() {
+        let mut raw = [0u16; 248];
+        for (i, c) in "Buds".encode_utf16().enumerate() {
+            raw[i] = c;
+        }
+        assert_eq!(name_text(&raw), "Buds");
+        assert_eq!(name_text(&[0u16; 4]), "");
+    }
+
     /// Counts only: the devices' names are the user's.
     #[test]
     #[ignore = "reads this PC's paired devices"]
@@ -149,12 +195,7 @@ mod tests {
         let t = std::time::Instant::now();
         let list = devices();
         println!("paired: {}, connected: {}, audio: {}, took {} ms", list.len(), list.iter().filter(|d| d.connected).count(), list.iter().filter(|d| d.audio).count(), t.elapsed().as_millis());
-        let any = |aqs: &str| aep_find(aqs, &[ADDRESS]).len();
-        let paired = "System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True";
-        println!("classic, no address check: {}", any(&format!("System.Devices.Aep.ProtocolId:=\"{CLASSIC_PROTOCOL}\" AND {paired}")));
-        println!("any protocol paired: {}", any(paired));
-        let with_address = aep_find(paired, &[ADDRESS]).iter().filter(|d| lookup_string(d, ADDRESS).is_some()).count();
-        println!("any protocol paired with an address: {with_address}");
+        println!("Bluetooth on (Windows' switch): {:?}", super::super::radios::Radios::new().states().1);
     }
 
     /// As the app asks: on a thread of its own, from a UI thread, with the
